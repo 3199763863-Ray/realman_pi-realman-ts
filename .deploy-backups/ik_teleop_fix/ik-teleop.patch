@@ -1,0 +1,484 @@
+diff --git a/src/behavior/realman_bt/scripts/pika_control_router.py b/src/behavior/realman_bt/scripts/pika_control_router.py
+index 92977d2..f4b8fad 100644
+--- a/src/behavior/realman_bt/scripts/pika_control_router.py
++++ b/src/behavior/realman_bt/scripts/pika_control_router.py
+@@ -51,6 +51,7 @@ class _ArmState:
+     active_kind: str = ""
+     cancel_pending: Any = None
+     last_input_at: float = 0.0
++    latest_velocity: TwistStamped | None = None
+ 
+ 
+ def _positive_float(value: Any, field: str) -> float:
+@@ -63,12 +64,40 @@ def _positive_float(value: Any, field: str) -> float:
+     return parsed
+ 
+ 
++def clamp_angular_velocity(
++    source: TwistStamped, max_angular_speed_radps: float
++) -> tuple[TwistStamped, bool]:
++    """Norm-clamp angular velocity while preserving direction and metadata."""
++    limit = _positive_float(max_angular_speed_radps, "max_angular_speed_radps")
++    angular = (
++        source.twist.angular.x,
++        source.twist.angular.y,
++        source.twist.angular.z,
++    )
++    norm = math.hypot(*angular)
++    if norm <= limit:
++        return source, False
++    scale = limit / norm
++    limited = TwistStamped()
++    limited.header.frame_id = source.header.frame_id
++    limited.header.stamp.sec = source.header.stamp.sec
++    limited.header.stamp.nanosec = source.header.stamp.nanosec
++    limited.twist.linear.x = source.twist.linear.x
++    limited.twist.linear.y = source.twist.linear.y
++    limited.twist.linear.z = source.twist.linear.z
++    limited.twist.angular.x = angular[0] * scale
++    limited.twist.angular.y = angular[1] * scale
++    limited.twist.angular.z = angular[2] * scale
++    return limited, True
++
++
+ def parse_arm_profiles(
+     coordinate_references: list[str],
+     velocity_profiles: list[str],
+     work_reference: str,
+     max_linear_speed_mps: float,
+     max_angular_speed_radps: float,
++    max_angular_accel_radps2: float,
+ ) -> dict[str, _ArmProfile]:
+     references: dict[str, tuple[str, str]] = {}
+     for entry in coordinate_references:
+@@ -109,6 +138,9 @@ def parse_arm_profiles(
+         raise ValueError("l and r configured Pika WORK references and velocity profiles are required")
+     linear_limit = _positive_float(max_linear_speed_mps, "max_linear_speed_mps")
+     angular_limit = _positive_float(max_angular_speed_radps, "max_angular_speed_radps")
++    angular_accel_limit = _positive_float(
++        max_angular_accel_radps2, "max_angular_accel_radps2"
++    )
+     return {
+         arm: _ArmProfile(
+             references[arm][0],
+@@ -118,7 +150,7 @@ def parse_arm_profiles(
+             linear_limit,
+             angular_limit,
+             motion[arm][2],
+-            motion[arm][3],
++            angular_accel_limit,
+         )
+         for arm in ("l", "r")
+     }
+@@ -136,12 +168,20 @@ class PikaControlRouter(Node):
+         self.max_angular_speed_radps = float(self.declare_parameter("max_angular_speed_radps", 0.25).value)
+         self.max_linear_accel_mps2 = float(self.declare_parameter("max_linear_accel_mps2", 0.10).value)
+         self.max_angular_accel_radps2 = float(self.declare_parameter("max_angular_accel_radps2", 0.50).value)
++        self.input_timeout_ms = int(
++            self.declare_parameter("pika_velocity_input_timeout_ms", 250).value
++        )
++        if self.input_timeout_ms <= 0:
++            raise ValueError("pika_velocity_input_timeout_ms must be positive")
+         profiles = parse_arm_profiles(
+             list(self.declare_parameter("coordinate_references", Parameter.Type.STRING_ARRAY).value),
+             list(self.declare_parameter("cartesian_velocity_profiles", Parameter.Type.STRING_ARRAY).value),
+             self.declare_parameter("pika_velocity_work_reference", "work/pikabase").value,
+             self.declare_parameter("pika_velocity_max_linear_speed_mps", 1.0).value,
+             self.declare_parameter("pika_velocity_max_angular_speed_radps", 0.25).value,
++            self.declare_parameter(
++                "pika_velocity_max_angular_accel_radps2", 4.0
++            ).value,
+         )
+         self.mode = ""
+         self._arms: dict[str, _ArmState] = {}
+@@ -170,7 +210,8 @@ class PikaControlRouter(Node):
+                 lambda message, arm=arm: self._gripper(arm, message),
+                 10,
+             )
+-        self.create_timer(0.05, self._reconcile)
++        period_ms = min(profile.control_period_ms for profile in profiles.values())
++        self.create_timer(period_ms / 1000.0, self._reconcile)
+         self.get_logger().info("Pika Cartesian router ready for l/r; middle arm is excluded")
+ 
+     def _mode_state(self, message: InputModeState) -> None:
+@@ -189,6 +230,9 @@ class PikaControlRouter(Node):
+             return
+         kind = "position" if self.mode == "pikaposition" else "velocity"
+         for arm, state in self._arms.items():
++            if kind == "velocity":
++                self._reconcile_velocity(arm, state)
++                continue
+             if state.last_input_at <= 0.0 or time.monotonic() - state.last_input_at > self.watchdog_ms / 1000.0:
+                 continue
+             if state.active_kind == kind and state.goal_handle is not None:
+@@ -204,6 +248,42 @@ class PikaControlRouter(Node):
+             state.pending_goal = client.send_goal_async(goal)
+             state.pending_goal.add_done_callback(lambda future, arm=arm, kind=kind: self._goal_response(arm, kind, future))
+ 
++    def _reconcile_velocity(self, arm: str, state: _ArmState) -> None:
++        fresh = (
++            state.last_input_at > 0.0
++            and time.monotonic() - state.last_input_at
++            < self.input_timeout_ms / 1000.0
++        )
++        if state.active_kind == "velocity" and state.goal_handle is not None:
++            if fresh and state.latest_velocity is not None:
++                self._publish_velocity(state, state.latest_velocity)
++            elif state.last_input_at > 0.0:
++                self._publish_velocity(state, TwistStamped())
++                state.last_input_at = 0.0
++                state.latest_velocity = None
++                self._cancel(state)
++            return
++        if not fresh:
++            return
++        if (
++            state.goal_handle is not None
++            or state.pending_goal is not None
++            or state.cancel_pending is not None
++        ):
++            self._cancel(state)
++            return
++        if not state.velocity_client.server_is_ready():
++            state.velocity_client.wait_for_server(timeout_sec=0.0)
++            return
++        state.pending_goal = state.velocity_client.send_goal_async(
++            self._velocity_goal(state.profile)
++        )
++        state.pending_goal.add_done_callback(
++            lambda future, selected=arm: self._goal_response(
++                selected, "velocity", future
++            )
++        )
++
+     def _goal_response(self, arm: str, kind: str, future: Any) -> None:
+         state = self._arms[arm]
+         state.pending_goal = None
+@@ -222,14 +302,29 @@ class PikaControlRouter(Node):
+         state.active_kind = kind
+ 
+         result_future = handle.get_result_async()
+-        result_future.add_done_callback(lambda _future, arm=arm: self._goal_finished(arm))
++        result_future.add_done_callback(
++            lambda completed, arm=arm: self._goal_finished(arm, completed)
++        )
++        if kind == "velocity" and state.latest_velocity is not None:
++            self._publish_velocity(state, state.latest_velocity)
+         self.get_logger().info(f"Pika {kind} session active for {arm}")
+ 
+-    def _goal_finished(self, arm: str) -> None:
++    def _goal_finished(self, arm: str, future: Any) -> None:
+         state = self._arms[arm]
+         state.goal_handle = None
+         state.active_kind = ""
+         state.cancel_pending = None
++        try:
++            response = future.result()
++            result = response.result
++            if not result.success:
++                self.get_logger().warning(
++                    f"Pika velocity session ended for {arm}: {result.message}"
++                )
++        except Exception as error:
++            self.get_logger().error(
++                f"Pika velocity result failed for {arm}: {error}"
++            )
+ 
+     def _cancel(self, state: _ArmState) -> None:
+         if state.goal_handle is None:
+@@ -276,15 +371,32 @@ class PikaControlRouter(Node):
+         if math.hypot(*linear) > profile.max_linear_speed_mps + 1.0e-12:
+             self.get_logger().warning(f"Ignoring Pika velocity for {arm}: linear speed exceeds Pika session limit")
+             return
+-        if math.hypot(*angular) > profile.max_angular_speed_radps + 1.0e-12:
+-            self.get_logger().warning(f"Ignoring Pika velocity for {arm}: angular speed exceeds Pika session limit")
+-            return
++        limited_message, angular_clamped = clamp_angular_velocity(
++            message, profile.max_angular_speed_radps
++        )
++        if angular_clamped:
++            now = time.monotonic()
++            log_key = (arm, "angular_clamp")
++            if now - self._last_unavailable_log.get(log_key, 0.0) >= 1.0:
++                self._last_unavailable_log[log_key] = now
++                self.get_logger().warning(
++                    f"Clamping Pika velocity for {arm}: angular speed exceeds "
++                    "Pika session limit"
++                )
+         state.last_input_at = time.monotonic()
+-        if not self.dry_run and state.goal_handle is not None:
+-            state.velocity_publisher.publish(message)
+-        else:
++        state.latest_velocity = limited_message
++        if not self.dry_run and state.goal_handle is None:
+             self._reconcile()
+ 
++    def _publish_velocity(self, state: _ArmState, command: TwistStamped) -> None:
++        if self.dry_run or state.goal_handle is None:
++            return
++        outgoing = TwistStamped()
++        outgoing.header.stamp = self.get_clock().now().to_msg()
++        outgoing.header.frame_id = state.profile.frame_id
++        outgoing.twist = command.twist
++        state.velocity_publisher.publish(outgoing)
++
+     def _gripper(self, arm: str, message: Float32) -> None:
+         if self.mode not in {"pikaposition", "pikavelocity"} or self.dry_run:
+             return
+@@ -309,6 +421,10 @@ class PikaControlRouter(Node):
+         goal.follow = True
+         goal.trajectory_mode = 0
+         goal.radio = 0
++        # MoveJ (official IK) streaming: moderate speed and full blend radius so
++        # successive joint targets fuse into a smooth continuous motion.
++        goal.velocity_percent = 50
++        goal.blend_radius_percent = 100
+         return goal
+ 
+     @staticmethod
+diff --git a/src/driver/realman_msgs/action/CartesianPose.action b/src/driver/realman_msgs/action/CartesianPose.action
+index 20f697d..60da8eb 100644
+--- a/src/driver/realman_msgs/action/CartesianPose.action
++++ b/src/driver/realman_msgs/action/CartesianPose.action
+@@ -14,6 +14,9 @@ float64 max_angular_accel_radps2
+ bool follow
+ uint8 trajectory_mode
+ uint16 radio
++# MoveJ (IK) streaming parameters; 0 means use the session default.
++uint8 velocity_percent
++uint8 blend_radius_percent
+ ---
+ # Result constants
+ uint8 SUCCEEDED=0
+diff --git a/src/driver/realman_robot_driver/realman_robot_driver/cartesian_pose_session.py b/src/driver/realman_robot_driver/realman_robot_driver/cartesian_pose_session.py
+index 1f4fda8..6407440 100644
+--- a/src/driver/realman_robot_driver/realman_robot_driver/cartesian_pose_session.py
++++ b/src/driver/realman_robot_driver/realman_robot_driver/cartesian_pose_session.py
+@@ -11,6 +11,7 @@ from typing import Any, Callable, Mapping, Sequence
+ 
+ from .motion_types import MotionSettings, ReferenceType
+ from .quaternion_math import normalize
++from .pose_math import quaternion_to_euler
+ 
+ 
+ class PoseTerminalState(IntEnum):
+@@ -48,6 +49,8 @@ class _Goal:
+     follow: bool
+     trajectory_mode: int
+     radio: int
++    velocity_percent: int
++    blend_radius_percent: int
+ 
+ 
+ _ZERO_POSE = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0))
+@@ -95,6 +98,7 @@ class CartesianPoseSession:
+         self._session_epoch_ns: int | None = None
+         self._last_command_stamp_ns: int | None = None
+         self._last_tick_at = 0.0
++        self._last_ik_failure_log = 0.0
+         self._last_api2_status = 0
+         self._phase = PoseFeedbackPhase.VALIDATING
+         self._move_in_progress = False
+@@ -192,24 +196,20 @@ class CartesianPoseSession:
+             if not expired:
+                 if self._move_in_progress:
+                     return None
+-                dt = max(0.0, now - self._last_tick_at)
+-                self._last_tick_at = now
+-                position = _limit_position(
+-                    self._limited_position,
+-                    self._target_position,
+-                    self._goal.max_linear_speed_mps * dt,
+-                )
+-                quaternion = _limit_quaternion(
+-                    self._limited_quaternion,
+-                    self._target_quaternion,
+-                    self._goal.max_angular_speed_radps * dt,
+-                )
+                 self._move_in_progress = True
+                 goal = self._goal
++                position = self._target_position
++                quaternion = self._target_quaternion
+         if expired:
+             return self._stop_and_join(PoseTerminalState.WATCHDOG_STOP, "pose command watchdog expired")
+         try:
+-            status = int(self.adapter.movep([*position, *quaternion], goal.follow, goal.trajectory_mode, goal.radio))
++            target_joints = self._solve_ik(position, quaternion)
++            if target_joints is None:
++                # IK failed (singularity/unreachable): hold the previous joint
++                # target rather than issuing a wrong or runaway motion.
++                status = 0
++            else:
++                status = int(self.adapter.movej(target_joints, goal.velocity_percent, goal.blend_radius_percent, 1))
+         except Exception:
+             status = -1
+         with self._condition:
+@@ -224,6 +224,45 @@ class CartesianPoseSession:
+             return self._stop_and_join(PoseTerminalState.ABORTED, "Cartesian pose command failed", api2_status=status)
+         return None
+ 
++    def _solve_ik(
++        self,
++        position: tuple[float, float, float],
++        quaternion: tuple[float, float, float, float],
++    ) -> list[float] | None:
++        """Solve IK from the current joints toward the target pose.
++
++        Returns target joint degrees, or ``None`` when the current joint state
++        is unavailable or the IK solver fails (singularity / unreachable pose).
++        On failure the caller holds the previous joint target instead of moving.
++        """
++        try:
++            state = self.adapter.get_state()
++        except Exception:
++            return None
++        current = getattr(state, "joint_degrees", None)
++        if getattr(state, "error_code", -1) != 0 or not current or len(current) != 6:
++            return None
++        pose_euler = [*position, *quaternion_to_euler(quaternion)]
++        try:
++            status, joints = self.adapter.inverse_kinematics(list(current), pose_euler)
++        except Exception:
++            return None
++        if status != 0 or not joints or len(joints) != 6:
++            self._log_ik_failure(status)
++            return None
++        return [float(value) for value in joints]
++
++    def _log_ik_failure(self, status: int) -> None:
++        now = self._monotonic()
++        if now - self._last_ik_failure_log < 1.0:
++            return
++        self._last_ik_failure_log = now
++        if self._logger is not None:
++            self._logger.warning(
++                f"Inverse kinematics failed for {self.arm_id} "
++                f"(api2_status={status}); holding the previous joint target"
++            )
++
+     def cancel(self) -> PoseResult:
+         return self._stop_and_join(PoseTerminalState.CANCELED, "pose session canceled")
+ 
+@@ -312,8 +351,8 @@ class CartesianPoseSession:
+         if reference_name != controller:
+             raise ValueError(f"reference_name must equal active verified frame {controller!r}")
+         period = _positive_int(_field(goal, "control_period_ms"), "control_period_ms")
+-        if period != self.settings.velocity_control_period_ms:
+-            raise ValueError("control_period_ms must equal the configured control period")
++        if period > self.settings.velocity_watchdog_ms:
++            raise ValueError("control_period_ms must not exceed the configured watchdog")
+         watchdog = _positive_int(_field(goal, "watchdog_ms"), "watchdog_ms")
+         if watchdog > self.settings.velocity_watchdog_ms:
+             raise ValueError("watchdog_ms exceeds the configured watchdog")
+@@ -321,11 +360,13 @@ class CartesianPoseSession:
+         angular_speed = _bounded_positive(_field(goal, "max_angular_speed_radps"), self.settings.max_angular_speed_radps, "max_angular_speed_radps")
+         linear_accel = _bounded_positive(_field(goal, "max_linear_accel_mps2"), self.settings.max_linear_accel_mps2, "max_linear_accel_mps2")
+         angular_accel = _bounded_positive(_field(goal, "max_angular_accel_radps2"), self.settings.max_angular_accel_radps2, "max_angular_accel_radps2")
++        velocity_percent = _percent(_field(goal, "velocity_percent"), 50, "velocity_percent")
++        blend_radius_percent = _percent(_field(goal, "blend_radius_percent"), 100, "blend_radius_percent")
+         trajectory_mode = int(_field(goal, "trajectory_mode"))
+         radio = int(_field(goal, "radio"))
+         if trajectory_mode not in {0, 1, 2} or not 0 <= radio <= {0: 0, 1: 100, 2: 1000}[trajectory_mode]:
+             raise ValueError("trajectory_mode/radio is invalid")
+-        return _Goal(reference_type, reference_name, ros_frame, period, watchdog, linear_speed, angular_speed, linear_accel, angular_accel, bool(_field(goal, "follow")), trajectory_mode, radio)
++        return _Goal(reference_type, reference_name, ros_frame, period, watchdog, linear_speed, angular_speed, linear_accel, angular_accel, bool(_field(goal, "follow")), trajectory_mode, radio, velocity_percent, blend_radius_percent)
+ 
+     def _run_loop(self) -> None:
+         goal = self._goal
+@@ -453,6 +494,14 @@ def _bounded_positive(value: Any, maximum: float, name: str) -> float:
+     return float(value)
+ 
+ 
++def _percent(value: Any, default: int, name: str) -> int:
++    if value is None or value == 0:
++        return default
++    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 100:
++        raise ValueError(f"{name} must be an integer in 1..100")
++    return value
++
++
+ def _limit_position(current: Sequence[float], target: Sequence[float], maximum_delta: float) -> tuple[float, float, float]:
+     delta = [float(target[i]) - float(current[i]) for i in range(3)]
+     distance = math.sqrt(sum(value * value for value in delta))
+diff --git a/src/driver/realman_robot_driver/test/test_cartesian_pose_session.py b/src/driver/realman_robot_driver/test/test_cartesian_pose_session.py
+index d45a647..1bed931 100644
+--- a/src/driver/realman_robot_driver/test/test_cartesian_pose_session.py
++++ b/src/driver/realman_robot_driver/test/test_cartesian_pose_session.py
+@@ -31,11 +31,20 @@ class RosClock:
+ 
+ class Adapter:
+     def __init__(self):
+-        self.pose_calls = []
++        self.joint_calls = []
++        self.ik_calls = []
+         self.slow_stop_calls = 0
++        self.ik_result = (0, [10.0, 20.0, 30.0, 40.0, 50.0, 60.0])
+ 
+-    def movep(self, pose, follow, trajectory_mode, radio):
+-        self.pose_calls.append((list(pose), follow, trajectory_mode, radio))
++    def get_state(self):
++        return SimpleNamespace(joint_degrees=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0), error_code=0)
++
++    def inverse_kinematics(self, seed, pose_euler):
++        self.ik_calls.append((list(seed), list(pose_euler)))
++        return self.ik_result
++
++    def movej(self, joint_degrees, velocity_percent, blend_radius_percent, connect):
++        self.joint_calls.append((list(joint_degrees), velocity_percent, blend_radius_percent, connect))
+         return 0
+ 
+     def slow_stop(self):
+@@ -83,12 +92,14 @@ def goal(**changes):
+         follow=True,
+         trajectory_mode=0,
+         radio=0,
++        velocity_percent=0,
++        blend_radius_percent=0,
+     )
+     value.update(changes)
+     return SimpleNamespace(**value)
+ 
+ 
+-def test_pose_session_forwards_new_base_frame_command():
++def test_pose_session_solves_ik_and_moves_joints():
+     clock = Clock()
+     ros_clock = RosClock()
+     adapter = Adapter()
+@@ -106,7 +117,36 @@ def test_pose_session_forwards_new_base_frame_command():
+     assert session.accept_command(pose(position=(0.01, 0.0, 0.0)))
+     clock.advance(0.02)
+     assert session.tick() is None
+-    assert adapter.pose_calls[-1][0][:3] == pytest.approx([0.01, 0.0, 0.0])
++    assert adapter.ik_calls, "IK should be solved from the current joints"
++    assert adapter.ik_calls[-1][0] == [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
++    assert adapter.joint_calls, "MoveJ should be issued with the IK result"
++    assert adapter.joint_calls[-1][0] == [10.0, 20.0, 30.0, 40.0, 50.0, 60.0]
++    assert adapter.joint_calls[-1][1] == 50  # velocity_percent default
++    assert adapter.joint_calls[-1][2] == 100  # blend_radius_percent default
++    assert adapter.joint_calls[-1][3] == 1  # connect=1 (continuous blend)
++    session.cancel()
++
++
++def test_pose_session_holds_on_ik_failure():
++    clock = Clock()
++    ros_clock = RosClock()
++    adapter = Adapter()
++    adapter.ik_result = (1, [])  # IK solver failure
++    session = CartesianPoseSession(
++        arm_id="l",
++        adapter=adapter,
++        ownership=ArmOwnership(),
++        settings=settings(),
++        active_frame={ReferenceType.BASE: ("base", "l/base_link")},
++        monotonic=clock,
++        ros_time_now_ns=ros_clock,
++    )
++
++    assert session.start(goal())
++    assert session.accept_command(pose(position=(0.01, 0.0, 0.0)))
++    clock.advance(0.02)
++    assert session.tick() is None  # continues, not aborted
++    assert adapter.joint_calls == []  # no MoveJ on IK failure
+     session.cancel()
+ 
+ 

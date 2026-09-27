@@ -1,0 +1,53 @@
+# This file is the reviewed boundary between the supplied Pika bag and the
+# production ROS graph. The loader rejects unrecognized or incompatible values.
+arms:
+  l:
+    velocity_topic: /pika/l/cartesian_velocity
+    gripper_topic: /pika/l/gripper_percentage
+    recorded_frame: l/base_link
+    replay_work:
+      # An identity WORK frame is the RealMan-compatible representation of BASE velocity.
+      name: pikabase
+      frame_id: l/work/pikabase
+      xyz_m: [0.0, 0.0, 0.0]
+      quaternion_wxyz: [1.0, 0.0, 0.0, 0.0]
+    restore_work:
+      # Cleanup returns control to the normal configured work frame.
+      name: cell
+      frame_id: l/work/cell
+      xyz_m: [0.0, 0.0, 0.0]
+      quaternion_wxyz: [1.0, 0.0, 0.0, 0.0]
+    coordinate_service: /l/coordinates/select_work
+    coordinate_state_topic: /l/coordinates/state
+  r:
+    velocity_topic: /pika/r/cartesian_velocity
+    gripper_topic: /pika/r/gripper_percentage
+    recorded_frame: r/base_link
+    replay_work:
+      name: pikabase
+      frame_id: r/work/pikabase
+      xyz_m: [0.0, 0.0, 0.0]
+      quaternion_wxyz: [1.0, 0.0, 0.0, 0.0]
+    restore_work:
+      name: cell
+      frame_id: r/work/cell
+      xyz_m: [0.0, 0.0, 0.0]
+      quaternion_wxyz: [1.0, 0.0, 0.0, 0.0]
+    coordinate_service: /r/coordinates/select_work
+    coordinate_state_topic: /r/coordinates/state
+
+# The replay does not select a mode; an operator must activate this mode first.
+input_mode_topic: /realman_bt_executor/input_mode_state
+required_mode: pikavelocity
+
+# These limits must match the Pika-specific driver contract.
+max_linear_speed_mps: 1.0
+max_angular_speed_radps: 0.25
+# Wait beyond the driver's 100 ms watchdog before coordinate restoration.
+watchdog_ms: 100
+preflight_timeout_sec: 5.0
+cleanup_timeout_sec: 5.0
+# Verify the identity frame with the same position precision used by the driver.
+coordinate_linear_tolerance_m: 0.00001
+coordinate_angular_tolerance_rad: 0.00001
+default_replay_grippers: true
