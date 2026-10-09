@@ -45,7 +45,21 @@ type Robot = {
   frames: Record<string, Frame>;
   motion: Record<string, number>;
 };
+// Gripper mounted on an arm flange (config/ros/end_effectors.yaml). gripper_name links the model to the
+// gripper_manager name whose live position drives the opening.
+type EndEffector = {
+  gripper: string;
+  gripper_name: string;
+  urdf_url: string;
+  parent_link: string;
+  xyz: [number, number, number];
+  rpy: [number, number, number];
+  driving_joint: string;
+  closed_rad: number;
+  open_rad: number;
+};
 type Manifest = {
+  end_effectors?: Partial<Record<ArmId, EndEffector>>;
   root_frame: string;
   default_joint_position_rad: number;
   robots: Robot[];
@@ -202,7 +216,7 @@ app.innerHTML = `
         <button id="execute-motion" class="button primary full" type="button" disabled>发送 MOVEJ</button>
       </section>
       <section class="panel panel-section"><div class="panel-heading compact"><div><span class="eyebrow">CARTESIAN</span><h2>末端速度</h2></div><span id="velocity-state" class="mini-state">IDLE</span></div><div class="form-grid"><label>参考系<select id="velocity-frame"></select></label><label>周期 (ms)<input id="velocity-period" type="number" min="1" step="1" /></label><label>看门狗 (ms)<input id="velocity-watchdog" type="number" min="1" step="1" /></label><label>线加速度<input id="linear-accel" type="number" min="0.001" step="0.01" /></label><label>角加速度<input id="angular-accel" type="number" min="0.001" step="0.01" /></label></div><div id="velocity-inputs" class="velocity-inputs"></div><div class="inline-actions"><button id="start-velocity" class="button secondary" type="button" disabled>启动速度 Action</button><button id="cancel-velocity" class="button ghost" type="button" disabled>取消</button></div></section>
-      <section id="gripper-panel" class="panel panel-section"><div class="panel-heading compact"><div><span class="eyebrow">GRIPPER</span><h2>夹爪控制</h2></div><span id="gripper-state" class="mini-state">WAIT</span></div><div class="form-grid"><label>设备<select id="gripper-select"></select></label><label>开合度 (0=闭合)<input id="gripper-percentage" type="range" min="0" max="1" step="0.01" value="1" /></label></div><div class="inline-actions"><button id="gripper-open" class="button secondary" type="button">打开</button><button id="gripper-close" class="button secondary" type="button">闭合</button><button id="gripper-enable" class="button ghost" type="button">使能</button><button id="gripper-reset" class="button danger" type="button">复位</button></div><div id="gripper-feedback" class="feedback">等待夹爪状态</div></section>
+      <section id="gripper-panel" class="panel panel-section"><div class="panel-heading compact"><div><span class="eyebrow">GRIPPER</span><h2>夹爪控制</h2></div><span id="gripper-state" class="mini-state">WAIT</span></div><div class="form-grid"><label>设备<select id="gripper-select"></select></label><label>开合度 (0=闭合)<input id="gripper-percentage" type="range" min="0" max="1" step="0.01" value="1" /></label></div><div class="inline-actions"><button id="gripper-open" class="button secondary" type="button">打开</button><button id="gripper-close" class="button secondary" type="button">闭合</button><button id="gripper-enable" class="button ghost" type="button">使能</button><button id="gripper-reset" class="button danger" type="button">复位</button></div><div id="gripper-feedback" class="feedback">等待夹爪状态</div><details id="gripper-limits" class="gripper-limits"><summary>行程设置</summary><div class="gripper-limits-body"><div class="form-grid"><label>开位<input id="gripper-open-position" type="number" step="1" /></label><label>闭位<input id="gripper-close-position" type="number" step="1" /></label></div><div class="inline-actions"><button id="gripper-teach-open" class="button ghost" type="button">开位=当前位置</button><button id="gripper-teach-close" class="button ghost" type="button">闭位=当前位置</button></div><label class="gripper-raw">原始位置 <output id="gripper-raw-value">0</output><input id="gripper-raw-position" type="range" min="0" max="1" step="1" value="0" /></label><button id="gripper-limits-apply" class="button primary full" type="button">应用行程</button><div id="gripper-limits-range" class="feedback"></div><div id="gripper-limits-status" class="feedback" role="status" aria-live="polite"></div></div></details></section>
       <section class="panel panel-section"><div class="panel-heading compact"><div><span class="eyebrow">ACTION MONITOR</span><h2>运行反馈</h2></div><span id="action-state" class="mini-state">IDLE</span></div><div class="progress-track"><div id="progress" class="progress-bar"></div></div><div id="feedback" class="feedback">尚未发送 Action</div><pre id="result" class="result" aria-live="polite">等待结果…</pre></section>
     </aside>
   </main>
@@ -277,7 +291,12 @@ let targetJoints: number[] = [];
 let currentJoints: number[] = [];
 let socket: WebSocket | undefined;
 const gripperStates: Record<string, any> = {};
+// Static gripper config (open/close endpoints in device units) from the gripper_list event.
+const gripperConfigs: Record<string, any> = {};
+const gripperModels: Partial<Record<ArmId, any>> = {};
 let selectedGripper = "";
+// Unapplied edits in the travel-limit inputs must survive gripper_list broadcasts.
+let gripperLimitsDirty = false;
 let readOnly = false;
 let inputModeCatalog: InputModeOption[] | undefined;
 let inputModeState: InputModeState | undefined;
@@ -1009,6 +1028,15 @@ function applyMaterials(target: any, shadow: boolean, arm: ArmId) {
     object.frustumCulled = !shadow;
   });
 }
+// Neutral dark finish so the gripper reads as a separate tool from the colored arm links.
+function applyGripperMaterial(target: any) {
+  target?.traverse((object: any) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    object.material = new THREE.MeshStandardMaterial({ color: 0x2b3438, metalness: 0.35, roughness: 0.5 });
+    object.castShadow = true;
+    object.receiveShadow = true;
+  });
+}
 function setShadowVisibility(arm: ArmId) {
   const previous = selectedShadowArm ? robotScenes[selectedShadowArm]?.shadow : null;
   previous?.traverse((object: any) => {
@@ -1071,11 +1099,14 @@ async function loadFleet() {
   viewerState.removeAttribute("hidden");
   const loader = new URDFLoader();
   loader.packages = { rm65_description: `${location.origin}/models` };
+  for (const arm of Object.keys(gripperModels) as ArmId[]) delete gripperModels[arm];
   try {
     const snapshots = await Promise.all(manifest!.robots.map(async (config) => {
       const live = await loader.loadAsync(`${location.origin}${config.urdf_url}`);
       const shadow = await loader.loadAsync(`${location.origin}${config.urdf_url}`);
-      return { config, live, shadow };
+      const mount = manifest!.end_effectors?.[config.id];
+      const gripper = mount ? await loader.loadAsync(`${location.origin}${mount.urdf_url}`) : null;
+      return { config, live, shadow, mount, gripper };
     }));
     if (generation !== loadGeneration) return;
     if (!scene) throw new Error("WebGL scene was not initialized");
@@ -1091,7 +1122,7 @@ async function loadFleet() {
     const allMeshes: any[] = [];
     const middleTransform = manifest!.robots.find((robot) => robot.id === "m")?.transform;
     if (!middleTransform) throw new Error("middle-arm transform is missing from the layout manifest");
-    snapshots.forEach(({ config, live, shadow }) => {
+    snapshots.forEach(({ config, live, shadow, mount, gripper }) => {
       // Center the visualization on m without mutating calibrated TF/world coordinates.
       live.position.set(
         config.transform.x - middleTransform.x,
@@ -1105,14 +1136,26 @@ async function loadFleet() {
         config.transform.z - middleTransform.z,
       );
       shadow.rotation.set(config.transform.roll, config.transform.pitch, config.transform.yaw, "ZYX");
+      // The gripper is a child of the flange link, so it follows the live arm; the target shadow stays bare.
+      const parent = mount && gripper ? live.links?.[mount.parent_link] : null;
+      if (mount && gripper && parent) {
+        gripper.position.set(...mount.xyz);
+        gripper.rotation.set(mount.rpy[0], mount.rpy[1], mount.rpy[2], "ZYX");
+        parent.add(gripper);
+        gripperModels[config.id] = gripper;
+        // Start fully open until the first position feedback arrives.
+        gripper.setJointValue(mount.driving_joint, mount.open_rad);
+      }
       scene.add(live);
       scene.add(shadow);
       robotScenes[config.id] = { live, shadow };
       allMeshes.push(live, shadow);
     });
     await waitForMeshes(allMeshes);
+    await waitForMeshes(Object.values(gripperModels), 9);
     snapshots.forEach(({ config, live, shadow }) => {
       applyMaterials(live, false, config.id);
+      applyGripperMaterial(gripperModels[config.id]);
       applyMaterials(shadow, true, config.id);
       setRobotJoints(live, armJointSnapshot(config.id));
       setRobotJoints(shadow, armTargetSnapshot(config.id));
@@ -1124,6 +1167,8 @@ async function loadFleet() {
     frameScene(false);
     viewer.dataset.liveMeshes = String(snapshots.reduce((count, { live }) => count + meshCount(live), 0));
     viewer.dataset.shadowMeshes = String(snapshots.reduce((count, { shadow }) => count + meshCount(shadow), 0));
+    viewer.dataset.gripperMeshes = String(Object.values(gripperModels).reduce((count, model) => count + meshCount(model), 0));
+    updateGripperModels();
     viewer.dataset.visualizationReferenceArm = "m";
     viewerState.setAttribute("hidden", "");
     $("#model-label").textContent = `${selectedConfig.model} / ${selectedArm.toUpperCase()} + 3 arms`;
@@ -1185,18 +1230,111 @@ function sendGripper(command: string, extra: Record<string, unknown> = {}) {
   if (!selectedGripper || !canWrite()) return;
   send({ type: "gripper_command", request_id: requestId("gripper"), name: selectedGripper, command, ...extra });
 }
+// Opening of a gripper in 0..1 (0 closed, 1 fully open) from its live position and configured endpoints.
+function gripperOpening(name: string): number | null {
+  const position = Number(gripperStates[name]?.position);
+  const open = Number(gripperConfigs[name]?.open_position);
+  const close = Number(gripperConfigs[name]?.close_position);
+  if (!Number.isFinite(position) || !Number.isFinite(open) || !Number.isFinite(close) || open === close) return null;
+  return Math.min(Math.max((position - close) / (open - close), 0), 1);
+}
+// Move each mounted gripper model to its latest feedback. Models keep their last pose while the
+// gripper is offline or its configuration is unknown.
+function updateGripperModels() {
+  for (const arm of ["l", "m", "r"] as ArmId[]) {
+    const model = gripperModels[arm];
+    const mount = manifest?.end_effectors?.[arm];
+    if (!model || !mount) continue;
+    const opening = gripperOpening(mount.gripper_name);
+    if (opening === null) continue;
+    model.setJointValue(mount.driving_joint, mount.closed_rad + (mount.open_rad - mount.closed_rad) * opening);
+    viewer.dataset[`gripper${arm.toUpperCase()}`] = opening.toFixed(2);
+  }
+}
 function renderGripperState() {
   const state = gripperStates[selectedGripper];
   if (!state) return;
   $("#gripper-state").textContent = state.connected ? "ONLINE" : "OFFLINE";
-  $("#gripper-feedback").textContent = `位置 ${state.position ?? 0} / 速度 ${state.speed ?? 0} / 电流 ${state.current ?? 0} / 力矩 ${state.torque_reached ? "到达" : "未到达"} / 报警 0x${Number(state.alarm ?? 0).toString(16)}`;
+  renderGripperLimits();
+  const opening = gripperOpening(selectedGripper);
+  const openingText = opening === null ? "" : `开合 ${Math.round(opening * 100)}% / `;
+  $("#gripper-feedback").textContent = `${openingText}位置 ${state.position ?? 0} / 速度 ${state.speed ?? 0} / 电流 ${state.current ?? 0} / 力矩 ${state.torque_reached ? "到达" : "未到达"} / 报警 0x${Number(state.alarm ?? 0).toString(16)}`;
+}
+// Messages about the travel-limit editor (validation, set_limits/move_raw results) go to a line that
+// only the editor writes to, so the 20 Hz telemetry in #gripper-feedback cannot overwrite them.
+function setGripperLimitsStatus(text: string) {
+  $("#gripper-limits-status").textContent = text;
+}
+function gripperLimitsElements() {
+  return {
+    open: $("#gripper-open-position") as HTMLInputElement,
+    close: $("#gripper-close-position") as HTMLInputElement,
+    raw: $("#gripper-raw-position") as HTMLInputElement,
+    rawValue: $("#gripper-raw-value"),
+    apply: $("#gripper-limits-apply") as HTMLButtonElement,
+    teachOpen: $("#gripper-teach-open") as HTMLButtonElement,
+    teachClose: $("#gripper-teach-close") as HTMLButtonElement,
+  };
+}
+// Travel-limit editor. The inputs follow the configuration only while they are clean and unfocused.
+function renderGripperLimits() {
+  const config = gripperConfigs[selectedGripper];
+  const state = gripperStates[selectedGripper];
+  const elements = gripperLimitsElements();
+  const writable = canWrite() && Boolean(config);
+  const teachable = writable && state?.connected === true && Number(state.speed) === 0;
+  if (config) {
+    const minimum = Number(config.min_position ?? 0);
+    const maximum = Number(config.max_position ?? 0);
+    elements.raw.min = String(minimum);
+    elements.raw.max = String(maximum);
+    $("#gripper-limits-range").textContent = `允许范围 ${minimum}..${maximum}（min/max 只能在 gripper.yaml 中修改）`;
+    const editing = document.activeElement === elements.open || document.activeElement === elements.close;
+    if (!gripperLimitsDirty && !editing) {
+      elements.open.value = String(config.open_position);
+      elements.close.value = String(config.close_position);
+    }
+  }
+  if (state && document.activeElement !== elements.raw) {
+    elements.raw.value = String(Math.round(Number(state.position) || 0));
+    elements.rawValue.textContent = elements.raw.value;
+  }
+  for (const input of [elements.open, elements.close, elements.raw, elements.apply]) input.disabled = !writable;
+  elements.teachOpen.disabled = !teachable;
+  elements.teachClose.disabled = !teachable;
+}
+function teachGripperLimit(field: "open" | "close") {
+  const position = Number(gripperStates[selectedGripper]?.position);
+  if (!Number.isFinite(position)) return;
+  gripperLimitsElements()[field].value = String(Math.round(position));
+  gripperLimitsDirty = true;
+  setGripperLimitsStatus("");
+}
+function applyGripperLimits() {
+  const config = gripperConfigs[selectedGripper];
+  if (!config || !canWrite()) return;
+  const { open, close } = gripperLimitsElements();
+  const openPosition = Number(open.value);
+  const closePosition = Number(close.value);
+  if (open.value === "" || close.value === "" || !Number.isInteger(openPosition) || !Number.isInteger(closePosition)) {
+    setGripperLimitsStatus("开位和闭位必须是整数");
+    return;
+  }
+  const confirmed = window.confirm(
+    `确认修改 ${selectedGripper} 的行程？\n开位 ${config.open_position} → ${openPosition}\n闭位 ${config.close_position} → ${closePosition}`,
+  );
+  if (!confirmed) return;
+  sendGripper("set_limits", { open_position: openPosition, close_position: closePosition });
 }
 function updateGripperList(list: any[]) {
   const select = $("#gripper-select") as HTMLSelectElement;
   select.innerHTML = list.map((item) => `<option value="${String(item.name)}">${String(item.name)}</option>`).join("");
+  for (const item of list) gripperConfigs[String(item.name)] = item;
+  updateGripperModels();
   if (!selectedGripper && list.length) selectedGripper = String(list[0].name);
   select.value = selectedGripper;
   renderGripperState();
+  renderGripperLimits();
 }
 
 function handleMessage(message: Message) {
@@ -1205,6 +1343,7 @@ function handleMessage(message: Message) {
     mode.textContent = readOnly ? "READ ONLY" : "CONTROL READY";
     mode.classList.toggle("ready", !readOnly);
     if (message.layout) loadManifest(message.layout);
+    else updateButtons();
   } else if (message.type === "input_mode_list") {
     if (message.available) {
       inputModeCatalog = Array.isArray(message.modes) ? message.modes.reduce<InputModeOption[]>((modes, option) => {
@@ -1268,9 +1407,21 @@ function handleMessage(message: Message) {
   } else if (message.type === "gripper_state") {
     gripperStates[String(message.name)] = message;
     renderGripperState();
+    updateGripperModels();
     reconcileKeyboardControl();
   } else if (message.type === "gripper_result") {
-    if (message.message) $("#gripper-feedback").textContent = String(message.message);
+    if (message.command === "set_limits" || message.command === "move_raw") {
+      if (message.message) {
+        const prefix = message.success === false ? "失败：" : message.command === "set_limits" && message.success === true ? "已应用：" : "";
+        setGripperLimitsStatus(`${prefix}${String(message.message)}`);
+      }
+    } else if (message.message) {
+      $("#gripper-feedback").textContent = String(message.message);
+    }
+    if (message.command === "set_limits" && message.state === "completed" && message.success === true) {
+      gripperLimitsDirty = false;
+      renderGripperLimits();
+    }
   } else if (message.type === "coordinate_state") {
     coordinateStates[message.arm] = message as CoordinateState;
     reconcileKeyboardControl();
@@ -1567,6 +1718,8 @@ function updateButtons() {
   applyRecordButton.disabled = !writable || activeRecordRequest || !recordSelect.value;
   deleteRecordButton.disabled = !writable || selectedMotionCommand !== 0 || activeRecordRequest || !recordSelect.value;
   updateInputModeSelectionDisabled();
+  // canWrite() changes on socket open/close and hello; all of those paths end in updateButtons().
+  renderGripperLimits();
 }
 
 function loadManifest(next: Manifest) {
@@ -1829,10 +1982,28 @@ fetch("/api/layout").then((response) => response.json()).then(loadManifest).catc
     : `布局加载失败: ${message}`;
   viewerState.removeAttribute("hidden");
 });
-($("#gripper-select") as HTMLSelectElement).addEventListener("change", (event) => { selectedGripper = (event.target as HTMLSelectElement).value; renderGripperState(); });
+($("#gripper-select") as HTMLSelectElement).addEventListener("change", (event) => {
+  selectedGripper = (event.target as HTMLSelectElement).value;
+  gripperLimitsDirty = false;
+  setGripperLimitsStatus("");
+  renderGripperState();
+  renderGripperLimits();
+});
 $("#gripper-open").addEventListener("click", () => sendGripper("open"));
 $("#gripper-close").addEventListener("click", () => sendGripper("close"));
 $("#gripper-enable").addEventListener("click", () => sendGripper("enable"));
 $("#gripper-reset").addEventListener("click", () => sendGripper("reset"));
 $("#gripper-percentage").addEventListener("change", (event) => sendGripper("percentage", { percentage: Number((event.target as HTMLInputElement).value) }));
+for (const id of ["#gripper-open-position", "#gripper-close-position"]) {
+  ($(id) as HTMLInputElement).addEventListener("input", () => {
+    gripperLimitsDirty = true;
+    setGripperLimitsStatus("");
+  });
+}
+$("#gripper-teach-open").addEventListener("click", () => teachGripperLimit("open"));
+$("#gripper-teach-close").addEventListener("click", () => teachGripperLimit("close"));
+$("#gripper-limits-apply").addEventListener("click", applyGripperLimits);
+const gripperRaw = $("#gripper-raw-position") as HTMLInputElement;
+gripperRaw.addEventListener("input", () => { $("#gripper-raw-value").textContent = gripperRaw.value; });
+gripperRaw.addEventListener("change", () => sendGripper("move_raw", { position: Number(gripperRaw.value) }));
 connect();
