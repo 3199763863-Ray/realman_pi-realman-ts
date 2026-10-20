@@ -56,6 +56,7 @@ jobs:
             src/behavior/realman_bt_mock:test \
             src/behavior/realman_bt:test/test_bt_launcher.py \
             src/sensor/realman_camera_calibration:test/test_config.py \
+            .:tests/test_docker_restart_helper.py \
             tools/velocity_follow:tests; do
             dir="${suite%%:*}"; target="${suite#*:}"
             echo "== $dir"
