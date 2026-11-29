@@ -1,0 +1,19 @@
+# 右臂路径点 1。关节角和控制器正解取自同一次现场反馈。
+id: right_arm_waypoint_1
+arm: r
+captured_at: "2026-11-11T10:44:21.999280+08:00"
+tool_frame: r/tool/tcpgrip
+tool_offset_m: [0.000, 0.000, 0.120]
+joint_names: [joint_1, joint_2, joint_3, joint_4, joint_5, joint_6]
+joint_positions_rad: [-1.921921600, 0.373692434, 1.500075551, 0.152751214, 1.184519991, -0.107774085]
+joint_positions_deg: [-110.117996, 21.410999, 85.947998, 8.752000, 67.867996, -6.175000]
+
+controller_pose:
+  frame_id: r/work/cell
+  position_m: [0.073992953, 0.310181201, 0.155810505]
+  quaternion_wxyz: [0.002634147, 0.593419414, -0.800607385, -0.082911255]
+
+target_frame_id: world
+target:
+  position_m: [-0.926315566, 0.669599211, 0.142952020]
+  quaternion_xyzw: [0.590216344, -0.804180558, -0.069930387, 0.006930949]

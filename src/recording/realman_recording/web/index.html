@@ -96,7 +96,7 @@
       <section class="replay-studio">
         <div class="replay-left">
         <aside class="studio-sidebar panel">
-          <div class="panel-head"><div class="panel-title"><h3>已转换</h3><button id="reindex-button" class="episode-action" type="button" title="重新编排全部 episode_index 索引，清理孤儿 episode">更新索引</button></div><span id="replay-count" class="count">未选择</span></div>
+          <div class="panel-head"><div class="panel-title"><h3>已转换</h3><button id="tag-defaults-button" class="episode-action" type="button">默认标签</button><button id="reindex-button" class="episode-action" type="button" title="重新编排全部 episode_index 索引，清理孤儿 episode">更新索引</button></div><span id="replay-count" class="count">未选择</span></div>
           <div class="sidebar-tabs">
             <button class="sidebar-tab active" data-sidebar-tab="episodes" type="button">Episodes</button>
             <button class="sidebar-tab" data-sidebar-tab="analysis" type="button">Analysis</button>
@@ -104,6 +104,9 @@
           <div id="sidebar-episodes" class="studio-sidebar-body">
             <input id="replay-search" class="studio-search" type="search" placeholder="搜索 session / task…" aria-label="搜索 Episode">
             <select id="replay-filter" class="studio-select" aria-label="按 task 过滤"><option value="">全部 task</option></select>
+            <div id="tag-filter-rows" class="tag-filter-rows"></div>
+            <div class="tag-filter-actions"><button id="tag-filter-add" class="episode-action" type="button">+ 标签条件</button><button id="tag-filter-clear" class="episode-action" type="button">清空</button><small>同时满足所有条件</small></div>
+            <div id="replay-filter-count" class="filter-result-count" role="status" aria-live="polite">筛选结果：0 / 0 Episodes</div>
             <div class="episode-duration-filter">
               <input id="replay-duration-min" type="number" min="0" step="0.5" placeholder="最短秒" aria-label="最短时长(秒)">
               <span>—</span>
@@ -139,7 +142,7 @@
             <label>速度 <select id="replay-speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label>
             <span id="replay-frame-label" class="frame-label">— / —</span>
           </section>
-          <section class="panel replay-timeline"><input id="replay-slider" type="range" min="0" max="0" value="0" step="1"><div class="timeline-meta"><span id="replay-time-label">—</span><span>LeRobot policy timeline</span></div><div class="annotation-bar"><button id="annotation-toggle" type="button" title="进入标注模式，Q 标记起点，R 标记终点">标注</button><span id="annotation-status" class="annotation-status"></span><span id="annotation-frame" class="annotation-frame"></span></div><div id="annotation-panel" class="annotation-panel" hidden><div id="annotation-list" class="annotation-list"><div class="annotation-empty">暂无已标注段</div></div><div class="annotation-actions"><button id="annotation-save" type="button" title="保存当前标注">保存</button><button id="annotation-cancel" type="button" title="取消当前未完成段">取消当前段</button></div></div></section>
+          <section class="panel replay-timeline"><input id="replay-slider" type="range" min="0" max="0" value="0" step="1"><div id="quality-track" class="quality-track" aria-label="偏离区间"></div><div class="timeline-meta"><span id="replay-time-label">—</span><span>LeRobot policy timeline</span></div><div class="annotation-bar"><button id="annotation-toggle" type="button" title="进入标注模式，Q 标记起点，R 标记终点">标注</button><span id="annotation-status" class="annotation-status"></span><span id="annotation-frame" class="annotation-frame"></span></div><div id="annotation-panel" class="annotation-panel" hidden><div id="annotation-list" class="annotation-list"><div class="annotation-empty">暂无已标注段</div></div><div class="annotation-actions"><button id="annotation-save" type="button" title="保存当前标注">保存</button><button id="annotation-cancel" type="button" title="取消当前未完成段">取消当前段</button></div></div><div class="quality-bar"><button id="quality-toggle" type="button" title="编辑偏离区间：D 开始/结束，[ ] 改起止，Delete 删除">偏离</button><span id="quality-status" class="quality-status"></span><button id="quality-export" type="button" title="下载当前数据集的 episode_quality_events.json">导出偏离标注</button></div><div id="quality-panel" class="quality-panel" hidden><div id="quality-attempt" class="quality-attempt"></div><div id="quality-list" class="quality-list"></div></div></section>
         </section>
         </div>
         <aside class="studio-inspector panel">
@@ -191,6 +194,7 @@
       </div>
     </div>
   </div>
+  <dialog id="tags-dialog" class="tags-dialog"><form id="tags-form" method="dialog"><header><h3 id="tags-title">Episode 标签</h3><button id="tags-close" type="button" aria-label="关闭">×</button></header><p id="tags-message" role="status"></p><div id="tags-fields"></div><div class="tags-actions"><button id="tags-add" type="button">添加自定义标签</button><button id="tags-backfill" type="button" hidden>应用到历史未手动字段</button><button id="tags-save" type="submit">保存</button></div></form></dialog>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -215,6 +215,7 @@ services:
   # host on the same ROS_DOMAIN_ID to exercise the controller node without USB.
   realman_bringup_remote:
     <<: *realman-common
+    image: realman-bringup:mipo-20261129-observe
     devices:
       # Stable udev aliases prevent ttyUSB numbering changes after reconnect/reboot.
       # Environment overrides are useful on development hosts without these aliases.
@@ -263,12 +264,16 @@ services:
   realman_web_control:
     <<: *realman-common
     volumes:
-      # Joint records are operator-created config/web-control YAML files; the
-      # rest of the root config tree remains read-only.
+      # Joint records are operator-created config/web-control YAML files and the
+      # parameter page writes config/ros; the rest of the root config tree
+      # remains read-only.
       - ./config:/opt/rm65_ws/config:ro
       - ./config/web-control/joint-records:/opt/rm65_ws/config/web-control/joint-records:rw
       # Shared behavior-tree favorites written by the :8765 page.
       - ./config/web-control/behavior-trees:/opt/rm65_ws/config/web-control/behavior-trees:rw
+      # The /params.html page writes catalog values back into config/ros/*.yaml
+      # (same mount as the bringup container).
+      - ./config/ros:/opt/rm65_ws/config/ros:rw
       - ./logs:/opt/rm65_ws/logs
     command:
       - ros2
@@ -282,6 +287,12 @@ services:
   # It intentionally does not start drivers, motion control, or camera streaming.
   realman_recording:
     <<: *realman-common
+    volumes:
+      - ./config:/opt/rm65_ws/config:ro
+      - ./logs:/opt/rm65_ws/logs
+      - ./recordings:/data/realman-recordings
+      # Use the deployed Recorder web build after container replacement.
+      - ./src/recording/realman_recording/realman_recording/static:/opt/rm65_ws/install/realman_recording/share/realman_recording/static:ro
     command:
       - ros2
       - launch

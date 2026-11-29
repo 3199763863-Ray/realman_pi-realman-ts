@@ -1,0 +1,94 @@
+# ============================================================================
+# 腕部相机族:三台 Orbbec Gemini 305,装在左/中/右机械臂腕部。
+# 驱动 = orbbec_camera/gemini305.launch.py,参数模型 width/height/fps/format。
+# 本族的 streams / mode / sync 是共享默认,只作用于这三台,不影响 global_camera。
+#
+# 现场覆盖:同目录下可选的 cameras_ros2.local.yaml(已 .gitignore)会深合并覆盖
+# 本文件的任意叶子字段(最典型的是各相机 serial),换现场无需改动本文件。
+# 优先级:cameras_ros2.local.yaml > cameras_ros2.yaml;local 不存在时用本文件即可正常启动。
+# ============================================================================
+wrist_cameras:
+  # 本族全局默认 profile,三台共享;可在 devices.<side>.streams 里按叶子键覆盖。
+  streams:
+    color:
+      width: 640
+      height: 480
+      fps: 30
+      format: YUYV          # 非压缩,规避 Gemini 305 的 MJPEG 撕裂
+    depth:
+      width: 640
+      height: 480
+      fps: 15
+      format: Y16
+      decimation_factor: 2   # 硬件抽采样,实际发布 320x240
+
+  # 彩色/深度互斥:本 USB 拓扑下每台一次只能可靠出一路->屎山。自己理去吧。
+  mode: color
+
+  # 三台各自独立;关掉官方帧同步/软触发,避免"有 publisher 无帧"。
+  sync:
+    enable_frame_sync: false
+    trigger_out_enabled: false
+    software_trigger_enabled: false
+
+  # 逐台设备。streams 段可选,与上面的全局 streams 深合并:
+  #   - 只写要改的叶子键,其余继承全局默认;
+  #   - 可覆盖任意叶子(width/height/fps/format/auto_exposure/exposure ...)。
+  # serial 为兜底默认;现场实际串号建议写进 cameras_ros2.local.yaml 覆盖。
+  devices:
+    left:
+      serial: "CV2L36000037"     # 兜底默认;现场值见 cameras_ros2.local.yaml
+      streams:
+        color:
+          # 叶子覆盖示例(如需改档位,取消注释并确认传感器支持该 profile):
+          # width: 1280
+          # height: 720
+          fps: 30
+          # format: MJPG
+    middle:
+      serial: "CV2T661000DC"     # 无 streams 覆盖 → 完全继承全局默认
+    right:
+      serial: "CV2L360000HS"     # 与 camera_stream/orbbec.yaml 保持一致
+      streams:
+        color:
+          # 右相机在 30 Hz + 自动曝光下实测过曝(约 77% 像素饱和,画面接近全白,
+          # 且曝光长期不变),同配置的左相机正常。改用固定曝光:单位 0.1 ms,
+          # 43 即 4.3 ms,扫描实测亮度约 115(15 Hz 时期的正常水平)、无饱和。
+          # 固定曝光不随光照自适应:换光源或相机位置后需重新扫描该值。
+          auto_exposure: false
+          exposure: 43
+
+# ============================================================================
+# 全局相机:单台 RealSense D435,固定俯视全场。
+# 驱动 = realsense_d435.launch.py → rs_launch.py,参数模型 "WxHxFPS" profile 字符串。
+# 与腕部族独立,不继承 wrist_cameras.streams(两族参数模型/档位集不同)。
+# serial_no 等字段同样可被 cameras_ros2.local.yaml 覆盖。
+# ============================================================================
+global_camera:
+  enabled: true
+  device_type: d435
+  # 兜底默认;现场值建议写进 cameras_ros2.local.yaml。
+  # 纯数字串号,launch 会外层加单引号,防被 YAML 推断成整数导致节点崩溃。
+  serial_no: "346222072431"
+  namespace: camera_global
+  camera_name: d435
+  color:
+    width: 640
+    height: 480
+    fps: 30
+  depth:
+    enable: false              # D435 深度当前关闭
+    width: 480
+    height: 270
+    fps: 15
+  align_depth: false
+  pointcloud: false
+  tf:                          # D435 在共享 world 系下的安装位姿(占位,待实测)
+    parent_frame: world
+    child_frame: d435_link
+    x: 0.0
+    y: 0.0
+    z: 0.0
+    roll: 0.0
+    pitch: 0.0
+    yaw: 0.0
