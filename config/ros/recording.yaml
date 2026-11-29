@@ -106,8 +106,8 @@
 
 /recording_web_bridge:
   ros__parameters:
-    # Bind loopback until an authenticated/reverse-proxy deployment is implemented.
-    bind_host: 127.0.0.1
+    # Bind all interfaces for LAN access; no auth yet, restrict at the firewall.
+    bind_host: 0.0.0.0
     port: 8770
     # Must match the recorder paths above. The bridge only reads finalized
     # manifests/datasets and never writes or controls the recording lifecycle.

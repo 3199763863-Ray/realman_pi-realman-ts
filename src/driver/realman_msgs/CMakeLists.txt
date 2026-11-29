@@ -14,6 +14,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "action/CartesianVelocity.action"
   "action/CartesianPose.action"
   "action/ExecuteMotion.action"
+  "action/MipoCarry.action"
   "action/ExecuteTrajectory.action"
   "srv/SelectFrame.srv"
   "srv/VerifyCoordinates.srv"

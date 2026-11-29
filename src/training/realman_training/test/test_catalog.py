@@ -143,7 +143,7 @@ def test_serve_settings_overlay_the_defaults(world):
                                                   "task": "pick_only"}
     models = catalog.serve_models(config)
     assert models == [{"name": MODEL, "checkpoints": [10000, 29999],
-                       "prompts": {"pick_and_place": PLACE, "pick_only": PICK}}]
+                       "prompts": {"pick_and_place": PLACE, "pick_only": PICK}, "material_prompts": {}}]
 
 
 def test_job_row_drops_the_config_path(tmp_path):

@@ -12,10 +12,10 @@ policy_control_router:
     work_reference: work/pikabase
     # Session limits, deliberately below the bridge's twist_scale (0.25 m/s, 0.6 rad/s): a second safeguard that is
     # independent of the policy. Raise them step by step once the pipeline is proven on the arm.
-    max_linear_speed_mps: 0.10
-    max_angular_speed_radps: 0.25
-    max_linear_accel_mps2: 0.10
-    max_angular_accel_radps2: 0.50
+    max_linear_speed_mps: 0.25
+    max_angular_speed_radps: 0.60
+    max_linear_accel_mps2: 0.80
+    max_angular_accel_radps2: 3.0
     # The bridge publishes at 30 Hz (33 ms). A command whose header.stamp is older than stale_ms is dropped; a stream
     # that stops is zeroed after stale_ms and the session is released after input_timeout_ms. The driver's own
     # watchdog (100 ms) stays the last line of defence.

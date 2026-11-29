@@ -121,6 +121,47 @@ def test_start_with_a_task_uses_its_prompt(config):
     assert PICK in fake.calls[index(fake, "prompt=")][-1]
 
 
+def test_material_prompts_include_the_view_default_even_with_a_legacy_card(config, tmp_path):
+    folder = config.openpi.docker_data / "checkpoints" / CFG / EXP
+    view = tmp_path / "view"
+    view.mkdir()
+    (view / "contract.json").write_text(json.dumps({
+        "prompts": {"pick_only": PICK, "pick_only_light": PICK},
+        "materials": {"adapter": 10, "plug": 4, "cable": 3},
+        "material_prompts": {"plug": "pick up the plug", "cable": "pick up the cable"},
+    }))
+    (folder / "console_train.json").write_text(json.dumps({"view": str(view)}))
+    assert serving.model_material_prompts(folder) == {
+        "adapter": PICK, "plug": "pick up the plug", "cable": "pick up the cable"}
+    assert list(serving.model_material_prompts(folder))[0] == "adapter"
+    assert serving.model_prompts(folder)["pick_and_place"] == PLACE
+
+
+def test_custom_prompt_reaches_warmup_bridge_record_and_linkcheck(config):
+    prompt = "pick up the plug"
+    chain = FakeChain()
+    chain.stats["prompt"] = prompt
+    expected = []
+
+    def checks(*args, **kwargs):
+        expected.append(kwargs["expected_prompt"])
+        return ok_checks()
+
+    fake = chain.runner()
+    result = serving.start(params(config, task="pick_only", prompt=prompt), RecordingLog(), fake,
+                           port_open=Port(), sleep=lambda s: None, clock=iter(range(10_000)).__next__, checks=checks)
+    assert prompt in fake.calls[index(fake, "uv run --no-sync python - ")][-1]
+    assert prompt in fake.calls[index(fake, "prompt=")][-1]
+    assert expected == [prompt]
+    assert result["prompt"] == serving_state.load(config)["prompt"] == prompt
+
+
+@pytest.mark.parametrize("prompt", ["", "   ", "x" * 501, 123])
+def test_start_refuses_invalid_prompt_overrides(config, prompt):
+    with pytest.raises(StepFailed, match="prompt must be"):
+        start(config, FakeChain(), prompt=prompt)
+
+
 def test_start_refuses_a_task_the_model_does_not_know(config):
     with pytest.raises(StepFailed, match="task 'stack'.*pick_and_place, pick_only"):
         start(config, FakeChain(), task="stack")

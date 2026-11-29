@@ -28,6 +28,7 @@ const char* severity(const Verdict& verdict) {
 bt_core::PortsList PolicyRunNode::providedPorts() {
   return bt_core::makePorts(
       bt_core::InputPort<std::string>("arm_id", "r", "Arm the policy drives"),
+      bt_core::InputPort<bool>("carry_acquires_motion", "false", "Carry waits for driver ownership after successful stop calls"),
       bt_core::InputPort<std::string>("task", "place",
                                       "Policy task from policy_task.tasks: its prompt and completion"),
       bt_core::InputPort<bool>("dry_run", "true",
@@ -491,6 +492,13 @@ std::shared_ptr<PolicyRunNode::CallState> PolicyRunNode::sendTrigger(
 
 bt_core::NodeStatus PolicyRunNode::tickStopping(Clock::time_point now) {
   writeTraceRow("stopping", now, false);
+  const bool direct_handoff = getInput<bool>("carry_acquires_motion").value_or(false);
+  const auto fail_handoff = [this]() {
+    pending_.succeeded = false;
+    pending_.fault = true;
+    pending_.outcome = AttemptOutcome::kFault;
+    pending_.reason = "policy stop was not confirmed before MIPO handoff";
+  };
   // deactivate -> bridge emergency stop -> router emergency stop, each confirmed (or timed out)
   // before the next; then wait for the router to release the velocity session.
   while (stop_step_ < 3) {
@@ -509,6 +517,7 @@ bt_core::NodeStatus PolicyRunNode::tickStopping(Clock::time_point now) {
           break;
       }
       if (!stop_call_) {
+        if (direct_handoff && pending_.succeeded) fail_handoff();
         recordPolicyEvent(blackboard(), "ERROR", name(), "stop",
                           "a stop service is not available (step " + std::to_string(stop_step_) + ")");
         ++stop_step_;
@@ -518,6 +527,7 @@ bt_core::NodeStatus PolicyRunNode::tickStopping(Clock::time_point now) {
     const bool timed_out = std::chrono::duration<double>(now - stop_sent_at_).count() >
                            config_->service_call_timeout_sec;
     if (stop_call_->done || timed_out) {
+      if (direct_handoff && pending_.succeeded && (!stop_call_->done || !stop_call_->success)) fail_handoff();
       if (!stop_call_->done) {
         recordPolicyEvent(blackboard(), "ERROR", name(), "stop",
                           "no reply to stop step " + std::to_string(stop_step_));
@@ -529,7 +539,8 @@ bt_core::NodeStatus PolicyRunNode::tickStopping(Clock::time_point now) {
     }
     return bt_core::NodeStatus::RUNNING;
   }
-  if (std::chrono::duration<double>(now - release_started_).count() < config_->router_release_sec) {
+  if (!(direct_handoff && pending_.succeeded) &&
+      std::chrono::duration<double>(now - release_started_).count() < config_->router_release_sec) {
     return bt_core::NodeStatus::RUNNING;
   }
   return finalize();

@@ -31,11 +31,11 @@ ALLOWED = {
     "train": {"config_name", "view", "exp", "gpus", "batch", "steps", "resume", "dry_run"},
     "eval": {"config_name", "exp", "view", "gpu", "checkpoints", "stride", "prompt_swap", "dry_run"},
     "register": {"config_name", "exp", "status", "method", "force"},
-    "serve": {"action", "model", "checkpoint", "gpu", "port", "task", "dry_run"},
+    "serve": {"action", "model", "checkpoint", "gpu", "port", "task", "prompt", "dry_run"},
     "linkcheck": {"only"},
     "tags_refresh": {"path"},
 }
-SETTINGS = {"model", "checkpoint", "gpu", "port", "task"}
+SETTINGS = {"model", "checkpoint", "gpu", "port", "task", "prompt"}
 _TEXT_MAX = 500
 
 
@@ -160,6 +160,10 @@ def validate_settings(raw: dict, config: ConsoleConfig) -> dict:
             clean[key] = value
     if "task" in raw:
         clean["task"] = _text(raw, "task")
+    if "prompt" in raw:
+        clean["prompt"] = _text(raw, "prompt")
+        if raw["prompt"] is not None and clean["prompt"] is None:
+            raise BadRequest("prompt must not be empty")
     effective = {**{"model": config.serving.model, "checkpoint": config.serving.checkpoint}, **clean}
     _model_checks(config, effective["model"], effective["checkpoint"], effective.get("task"))
     return clean
@@ -258,6 +262,7 @@ def build(kind: str, raw: dict, config: ConsoleConfig, settings: dict | None = N
         return {**params, "action": "start", "model": effective["model"],
                 "checkpoint": int(effective["checkpoint"]) if effective["checkpoint"] else None,
                 "gpu": effective["gpu"], "port": effective["port"], "task": effective["task"],
+                **({"prompt": effective["prompt"]} if "prompt" in effective else {}),
                 "dry_run": _bool(raw, "dry_run")}
     only = raw.get("only")
     if only is not None and (not isinstance(only, list) or not only or set(only) - set(linkcheck.ITEMS)):

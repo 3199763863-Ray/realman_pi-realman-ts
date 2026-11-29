@@ -1,0 +1,171 @@
+<?xml version="1.0"?>
+<!-- control.xml with a pick-and-clear policy branch; every other branch is identical to control.xml. -->
+<root main_tree_to_execute="InputControl"
+      realman_arm_id="r"
+      realman_required_arms="l,m,r"
+      realman_launch="control_router"
+      realman_stop_on_terminal="false"
+      realman_exit_on_terminal="false">
+  <BehaviorTree ID="InputControl">
+    <ReactiveSequence name="input_control">
+      <SelectInputMode selected_mode="{selected_mode}"/>
+      <ReactiveFallback name="input_router">
+        <ReactiveSequence name="web_branch">
+          <InputModeGuard mode="web" label="Web" selectable="false"
+                          selected_mode="{selected_mode}"/>
+          <ActivateInputMode mode="web"/>
+          <WebInputStub/>
+        </ReactiveSequence>
+        <ReactiveSequence name="keyboard_branch">
+          <InputModeGuard mode="keyboard" label="Web / 键盘速度控制" selectable="true"
+                          selected_mode="{selected_mode}"/>
+          <Sequence name="keyboard_entry">
+            <PrepareKeyboardWork dry_run="{dry_run}"/>
+            <ActivateInputMode mode="keyboard"/>
+            <KeyboardVelocityInput/>
+          </Sequence>
+        </ReactiveSequence>
+        <ReactiveSequence name="policy_branch">
+          <InputModeGuard mode="policy" label="Policy / 抓取清台" selectable="true"
+                          selected_mode="{selected_mode}"/>
+          <!-- Same entry as control.xml: the policy starts from the Pika default pose it was trained from. -->
+          <Sequence name="policy_entry">
+            <ThreeArmMoveJ name="policy_start_pose" dry_run="{dry_run}"
+                           l_joint_degrees="{pika_l_joint_degrees}"
+                           m_joint_degrees="{pika_m_joint_degrees}"
+                           r_joint_degrees="{pika_r_joint_degrees}"
+                           velocity_percent="10" blend_radius_percent="0" timeout_sec="120"/>
+            <ActivateInputMode mode="policy"/>
+            <!-- Pick and clear the table, with two levels of retry. Each cycle: the pick-only policy (task="pick",
+                 grasp_check) runs until it closes the gripper, and the grasp is judged right then.
+                 Regrasp (inner RetryUnlessFault, pick_cycle.regrasp_attempts policy runs): closed on nothing, the
+                 policy stopped for another retryable reason (overcurrent, stall, attempt timeout): the gripper opens,
+                 the arm lifts ~4 cm straight up and the policy continues from there, without going home.
+                 Attempt (outer RetryUnlessFault, policy_task.attempts): the regrasps are used up, or the object
+                 drops while carried: the gripper opens and the arms go back to the start pose, and a fresh round of
+                 regrasps starts. A policy-server timeout is handed from the inner retry to the outer one
+                 (timeouts_to_parent), so it waits, goes home and is counted on its own budget as before. A fault
+                 ends both at once.
+                 Held: the policy stops, the right arm lifts straight up, goes to the lift pose and turns J1 to the
+                 release side, all inside WhileGraspHeld, so an object that drops on the way stops the carry and
+                 fails the attempt. Then the gripper opens over the release side and WhiteObjectsRemain looks at the
+                 global camera. Objects left: SUCCESS, the Repeat runs the next cycle. Table clear: it writes
+                 pick_table_clear=true and fails, which ends the Repeat; CheckBool turns that into success and the
+                 branch idles in policy mode. Any other failure (attempts used up, a fault, a MoveJ, no camera
+                 image) leaves pick_table_clear false, so FailInputMode reports FAILED. Lift pose, release joint and
+                 angle, regrasp count, and the detector's ROI and thresholds come from config/ros/policy_task.yaml
+                 (pick_cycle, object_detection). -->
+            <Fallback name="pick_task">
+              <Sequence name="pick_task_ok">
+                <SetBool key="pick_table_clear" value="false"/>
+                <Fallback name="pick_until_clear">
+                  <Repeat num_cycles="-1">
+                    <Sequence name="pick_cycle">
+                      <RetryUnlessFault num_attempts="{policy_attempts}"
+                                      timeout_attempts="{policy_timeout_attempts}"
+                                      timeout_backoff_sec="{policy_timeout_backoff_sec}">
+                        <Sequence name="pick_attempt">
+                          <GripperReady arm_id="r" dry_run="{dry_run}"/>
+                          <ThreeArmMoveJ name="policy_rehome" dry_run="{dry_run}"
+                                         l_joint_degrees="{pika_l_joint_degrees}"
+                                         m_joint_degrees="{pika_m_joint_degrees}"
+                                         r_joint_degrees="{pika_r_joint_degrees}"
+                                         velocity_percent="10" blend_radius_percent="0" timeout_sec="120"/>
+                          <!-- pick_regrasp=false: the first policy run of this attempt starts from the start pose
+                               as is; every later one first opens the gripper and lifts ~4 cm (0.02 m/s for 2 s,
+                               less with the ramps) so the policy sees the object again instead of the closed jaws
+                               on the table. -->
+                          <SetBool key="pick_regrasp" value="false"/>
+                          <RetryUnlessFault name="pick_regrasps" num_attempts="{pick_regrasp_attempts}"
+                                            timeouts_to_parent="true">
+                            <Sequence name="pick_try">
+                              <Fallback name="pick_regrasp_prepare">
+                                <CheckBool key="pick_regrasp" expected="false"/>
+                                <Sequence name="pick_regrasp_back_off">
+                                  <GripperReady name="pick_regrasp_open" arm_id="r" dry_run="{dry_run}"/>
+                                  <CartesianVelocityForDuration name="pick_regrasp_lift" arm_id="r"
+                                                                dry_run="{dry_run}"
+                                                                reference="work/pikabase"
+                                                                linear_velocity_mps="0,0,0.02"
+                                                                angular_velocity_radps="0,0,0"
+                                                                duration_sec="2.0"/>
+                                </Sequence>
+                              </Fallback>
+                              <SetBool key="pick_regrasp" value="true"/>
+                              <PolicyRun arm_id="r" task="pick" carry_acquires_motion="true" dry_run="{dry_run}"/>
+                            </Sequence>
+                          </RetryUnlessFault>
+                        </Sequence>
+                      </RetryUnlessFault>
+                      <WhileGraspHeld name="pick_carry" arm_id="r" dry_run="{dry_run}">
+                        <MipoCarry name="mipo_route_to_release" dry_run="{dry_run}"/>
+                      </WhileGraspHeld>
+                      <GripperReady name="pick_release" arm_id="r" dry_run="{dry_run}"/>
+                      <WhiteObjectsRemain name="objects_remain" dry_run="{dry_run}"
+                                          table_clear="{pick_table_clear}"/>
+                    </Sequence>
+                  </Repeat>
+                  <CheckBool key="pick_table_clear" expected="true"/>
+                </Fallback>
+                <!-- The last cycle left the right arm at the release pose; park all three at the start pose so
+                     the next entry's start-pose MoveJ is short (it runs under the 5 s input-mode switch timeout). -->
+                <ThreeArmMoveJ name="pick_done_home" dry_run="{dry_run}"
+                               l_joint_degrees="{pika_l_joint_degrees}"
+                               m_joint_degrees="{pika_m_joint_degrees}"
+                               r_joint_degrees="{pika_r_joint_degrees}"
+                               velocity_percent="10" blend_radius_percent="0" timeout_sec="120"/>
+                <PolicyInputStub/>
+              </Sequence>
+              <FailInputMode reason="{policy_failure_reason}"/>
+            </Fallback>
+          </Sequence>
+        </ReactiveSequence>
+        <ReactiveSequence name="pikaposition_branch">
+          <InputModeGuard mode="pikaposition" label="Pika / 位置控制" selectable="true"
+                          selected_mode="{selected_mode}"/>
+          <Sequence name="pika_position_entry">
+            <ThreeArmMoveJ name="pika_default_pose" dry_run="{dry_run}"
+                           l_joint_degrees="{pika_l_joint_degrees}"
+                           m_joint_degrees="{pika_m_joint_degrees}"
+                           r_joint_degrees="{pika_r_joint_degrees}"
+                           velocity_percent="30" blend_radius_percent="0" timeout_sec="120"/>
+            <ActivateInputMode mode="pikaposition"/>
+            <PikaPositionInput/>
+          </Sequence>
+        </ReactiveSequence>
+        <ReactiveSequence name="pikavelocity_branch">
+          <InputModeGuard mode="pikavelocity" label="Pika / 速度控制" selectable="true"
+                          selected_mode="{selected_mode}"/>
+          <Sequence name="pika_velocity_entry">
+            <ThreeArmMoveJ name="pika_default_pose" dry_run="{dry_run}"
+                           l_joint_degrees="{pika_l_joint_degrees}"
+                           m_joint_degrees="{pika_m_joint_degrees}"
+                           r_joint_degrees="{pika_r_joint_degrees}"
+                           velocity_percent="30" blend_radius_percent="0" timeout_sec="120"/>
+            <ActivateInputMode mode="pikavelocity"/>
+            <PikaVelocityInput/>
+          </Sequence>
+        </ReactiveSequence>
+        <ReactiveSequence name="pikamixed_branch">
+          <InputModeGuard mode="pikamixed" label="Pika / Mixed 控制" selectable="true"
+                          selected_mode="{selected_mode}"/>
+          <Sequence name="pika_mixed_entry">
+            <ThreeArmMoveJ name="pika_default_pose" dry_run="{dry_run}"
+                           l_joint_degrees="{pika_l_joint_degrees}"
+                           m_joint_degrees="{pika_m_joint_degrees}"
+                           r_joint_degrees="{pika_r_joint_degrees}"
+                           velocity_percent="30" blend_radius_percent="0" timeout_sec="120"/>
+            <ActivateInputMode mode="pikamixed"/>
+            <PikaMixedInput/>
+          </Sequence>
+        </ReactiveSequence>
+        <ReactiveSequence name="none_branch">
+          <InputModeGuard mode="none" label="无输入" selectable="true"
+                          selected_mode="{selected_mode}"/>
+          <ActivateInputMode mode="none"/>
+          <IdleInput/>
+        </ReactiveSequence>
+      </ReactiveFallback>
+    </ReactiveSequence>
+  </BehaviorTree>
+</root>

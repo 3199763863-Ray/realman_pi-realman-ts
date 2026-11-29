@@ -1,0 +1,8 @@
+name: rm65_waypoint_carry
+virtual_only: false
+# Use the RM65 arm and tool models. The workstation and object dimensions are omitted.
+obstacles: []
+payload: null
+velocity: [0.65, 0.65, 0.65, 0.65, 0.65, 0.65]
+acceleration: [1.2, 1.2, 1.2, 1.2, 1.2, 1.2]
+jerk: [5.0, 5.0, 6.0, 6.0, 8.0, 8.0]

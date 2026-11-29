@@ -1,0 +1,7 @@
+FROM realman-bringup:pre-mipo-20261125
+COPY install /overlay/install
+COPY production-entrypoint.sh /usr/local/bin/realman-mipo-entrypoint
+RUN chmod +x /usr/local/bin/realman-mipo-entrypoint
+RUN sed -i '/^source \/opt\/rm65_ws\/install\/setup.bash$/a source /overlay/install/local_setup.bash' /usr/local/bin/bt-start
+ENV REALMAN_MIPO_PROFILE=/opt/rm65_ws/config/ros/mipo/production_profile.yaml
+ENTRYPOINT ["/usr/local/bin/realman-mipo-entrypoint"]

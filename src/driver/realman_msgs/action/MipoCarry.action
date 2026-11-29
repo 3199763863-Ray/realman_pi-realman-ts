@@ -1,0 +1,6 @@
+# Plan from live right-arm feedback through the configured route and carry.
+---
+bool success
+string message
+---
+string stage

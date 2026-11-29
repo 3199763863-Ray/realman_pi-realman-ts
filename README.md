@@ -1,5 +1,7 @@
 # realman_pi
 
+本仓库独立维护 RealMan TS 机器人。2026-11-29 的迁移基线、当前部署对应关系及历史快照见 [deployment archive](docs/deployment/realman-ts-20261129.md).
+
 ROS 2 Humble 控制平台，面向三台 RealMan RM65 机械臂（左 `l`、中 `m`、右 `r`）：
 
 - **驱动与运动**：RealMan Python SDK 三臂驱动，可取消的 MoveJ / MoveL / 连续轨迹，笛卡尔速度与位姿 session，坐标 motion gate，断线原地重连。

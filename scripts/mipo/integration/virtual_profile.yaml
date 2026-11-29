@@ -1,0 +1,4 @@
+scene_id: rm65_virtual_v1
+ws_url: ws://127.0.0.1:8796
+waypoint: right_arm_waypoint_1.yaml
+release: right_arm_release_pose.yaml

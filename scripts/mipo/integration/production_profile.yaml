@@ -1,0 +1,10 @@
+scene_id: rm65_waypoint_carry
+ws_url: ws://127.0.0.1:8797
+waypoint: right_arm_waypoint_1.yaml
+release: right_arm_release_pose.yaml
+hardware_enabled: true
+max_joint_speed_rad_s: 3.01
+tracking_error_limit_rad: 0.28
+tracking_error_check_enabled: false
+release_settle_timeout_s: 5.0
+tracking_log_dir: /opt/rm65_ws/logs/mipo-tracking

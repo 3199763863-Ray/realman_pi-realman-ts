@@ -157,12 +157,16 @@ function datasetPanel(ctx: Ctx): { el: HTMLElement; show: (model: string | null,
 function settingsForm(payload: SettingsPayload, gpus: Gpus | null, prefill: string | null, ctx: Ctx,
   onPick?: (model: string, checkpoint: string) => void): HTMLElement {
   const effective: Settings = { ...payload.effective };
-  if (prefill && prefill !== effective.model) Object.assign(effective, { model: prefill, checkpoint: "", task: null });
+  if (prefill && prefill !== effective.model) Object.assign(effective, { model: prefill, checkpoint: "", task: null, prompt: null });
   const names = payload.models.map((m) => m.name);
   if (!names.includes(effective.model)) names.unshift(effective.model);
   const model = h("select", { name: "model" }, names.map((n) => h("option", { value: n, selected: n === effective.model }, n)));
   const checkpoint = h("select", { name: "checkpoint" });
   const task = h("select", { name: "task" });
+  const prompt = h("input", { type: "text", name: "prompt", required: true, maxlength: 500,
+    placeholder: "输入本次抓取使用的 prompt" });
+  let presets: { key: string; task: string | null; prompt: string; label: string }[] = [];
+  const materialNames: Record<string, string> = { adapter: "适配器", plug: "插头", cable: "线缆", "mix-cable": "混合线缆" };
   const indices = gpus?.gpus.map((g) => g.index) ?? [0, 1, 2, 3];
   const gpu = h("select", { name: "gpu" }, indices.map((i) => {
     const info = gpus?.gpus.find((g) => g.index === i);
@@ -176,8 +180,23 @@ function settingsForm(payload: SettingsPayload, gpus: Gpus | null, prefill: stri
     checkpoint.replaceChildren(h("option", { value: "" }, "最新"),
       ...(info?.checkpoints ?? []).map((s) => h("option", { value: s, selected: keep && String(s) === String(effective.checkpoint) }, String(s))));
     const prompts = info?.prompts ?? {};
-    task.replaceChildren(...Object.entries(prompts).map(([t, p]) =>
-      h("option", { value: t, selected: keep && t === effective.task }, `${t} · ${p}`)));
+    const seen = new Set<string>();
+    presets = [];
+    for (const [material, text] of Object.entries(info?.material_prompts ?? {})) {
+      if (seen.has(text)) continue;
+      seen.add(text);
+      presets.push({ key: `material:${material}`, task: null, prompt: text,
+        label: `${materialNames[material] ?? material} · ${text}` });
+    }
+    for (const [name, text] of Object.entries(prompts)) {
+      if (!seen.has(text)) presets.push({ key: name, task: name, prompt: text, label: `${name} · ${text}` });
+    }
+    const wanted = keep ? effective.prompt ?? prompts[effective.task ?? ""] : null;
+    const selected = wanted ? presets.find((p) => p.prompt === wanted) : presets[0];
+    task.replaceChildren(...presets.map((p) => h("option", { value: p.key }, p.label)),
+      h("option", { value: "" }, "自定义 prompt"));
+    task.value = selected?.key ?? "";
+    prompt.value = wanted ?? selected?.prompt ?? "";
   }
   fillModel(true);
   model.addEventListener("change", () => {
@@ -185,11 +204,18 @@ function settingsForm(payload: SettingsPayload, gpus: Gpus | null, prefill: stri
     onPick?.(model.value, checkpoint.value);
   });
   checkpoint.addEventListener("change", () => onPick?.(model.value, checkpoint.value));
+  task.addEventListener("change", () => {
+    const selected = presets.find((p) => p.key === task.value);
+    if (selected) prompt.value = selected.prompt;
+  });
+  prompt.addEventListener("input", () => {
+    if (prompt.value !== presets.find((p) => p.key === task.value)?.prompt) task.value = "";
+  });
   const values = (): Settings => ({ model: model.value, checkpoint: checkpoint.value, gpu: Number(gpu.value),
-    port: Number(port.value), task: task.value || null });
-  const promptOf = (s: Settings) => payload.models.find((m) => m.name === s.model)?.prompts[s.task ?? ""] ?? "（模型的第一个任务）";
+    port: Number(port.value), task: presets.find((p) => p.key === task.value)?.task ?? null, prompt: prompt.value.trim() });
   const save = h("button", { class: "button secondary", id: "save-settings", type: "button" }, "保存设置");
   save.addEventListener("click", async () => {
+    if (!prompt.reportValidity()) return;
     try {
       await api.saveSettings(values());
       message.textContent = `已保存 · ${fmtTime(new Date().toISOString())}`;
@@ -201,10 +227,11 @@ function settingsForm(payload: SettingsPayload, gpus: Gpus | null, prefill: stri
   });
   const start = h("button", { class: "button primary", id: "serve-start", type: "button" }, "启动");
   start.addEventListener("click", () => {
+    if (!prompt.reportValidity()) return;
     const s = values();
     void confirmJob(ctx, {
       title: "启动推理链路", kind: "serve", params: { action: "start", ...s, checkpoint: s.checkpoint ? Number(s.checkpoint) : null },
-      lines: [`模型 ${s.model} @ ${s.checkpoint || "最新"}`, `GPU ${s.gpu} · 端口 ${s.port}`, `prompt：${promptOf(s)}`,
+      lines: [`模型 ${s.model} @ ${s.checkpoint || "最新"}`, `GPU ${s.gpu} · 端口 ${s.port}`, `prompt：${s.prompt}`,
         "启动 openpi-serve → 预热 → 在 realman_ts 重建 policy_bridge（不激活）→ 链路检测",
         "行为树在 policy 模式、GPU 被他人占用或端口与机器人配置不符时会被拒绝"],
     });
@@ -221,8 +248,9 @@ function settingsForm(payload: SettingsPayload, gpus: Gpus | null, prefill: stri
   }));
   return panel("设置",
     h("div", { class: "form", id: "serve-form" }, h("label", { class: "wide" }, "模型", model), h("label", {}, "checkpoint", checkpoint),
-      h("label", { class: "wide" }, "任务 · prompt", task), h("label", {}, "GPU", gpu), h("label", {}, "端口", port)),
-    h("p", { class: "muted" }, "prompt 只能从模型的任务里选；保存的设置存在平台状态目录，不改仓库配置。"),
+      h("label", { class: "wide" }, "物料 / 任务预设", task), h("label", { class: "wide" }, "运行 prompt", prompt),
+      h("label", {}, "GPU", gpu), h("label", {}, "端口", port)),
+    h("p", { class: "muted" }, "选择预设会填入训练时的 prompt，也可编辑后启动。保存或编辑不会更改正在运行的服务；下次启动时生效。"),
     message, h("div", { class: "actions" }, save, start, stop, check));
 }
 

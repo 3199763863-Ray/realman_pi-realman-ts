@@ -1,0 +1,4 @@
+FROM realman-mipo-planner:virtual
+COPY planning.py server.py /app/
+COPY production_scene.yaml /app/production_scene.yaml
+ENV MIPO_SCENE_FILE=/app/production_scene.yaml MIPO_PORT=8797

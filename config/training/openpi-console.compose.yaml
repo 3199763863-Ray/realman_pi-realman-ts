@@ -5,6 +5,10 @@ services:
   openpi:
     runtime: nvidia
     shm_size: 8gb
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     environment:
       NVIDIA_VISIBLE_DEVICES: "${CONSOLE_GPUS:-none}"
       NVIDIA_DRIVER_CAPABILITIES: compute,utility

@@ -1,0 +1,25 @@
+# 右臂放料点。关节角与控制器正解取自同一次现场反馈。
+id: right_arm_release
+arm: r
+captured_at: "2026-11-11T10:38:58.128012+08:00"
+tool_frame: r/tool/tcpgrip
+tool_offset_m: [0.000, 0.000, 0.120]
+joint_names: [joint_1, joint_2, joint_3, joint_4, joint_5, joint_6]
+joint_positions_rad: [-2.7836606073, 0.9308538969, 1.3030453066, 0.0416959148, 0.7594102385, -0.1080184297]
+joint_positions_deg: [-159.492004, 53.334000, 74.658997, 2.389000, 43.511002, -6.189000]
+
+controller_pose:
+  frame_id: r/work/cell
+  position_m: [0.3813087940, 0.1507153660, 0.0031230971]
+  quaternion_wxyz: [-0.0715565633, 0.2165537029, -0.9733354021, -0.0245427596]
+
+# target 可用于后续规划请求。四元数顺序与 WebSocket 协议一致。
+target_frame_id: world
+target:
+  position_m: [-0.6192012134, 0.5035385321, -0.0029604479]
+  quaternion_xyzw: [0.2133973827, -0.9742015624, -0.0104713375, -0.0726857888]
+
+verification:
+  joint_feedback_max_delta_deg: 0.003000021
+  moveit_tcp_position_delta_m: 0.000003359
+  moveit_tcp_orientation_delta_deg: 0.00048757

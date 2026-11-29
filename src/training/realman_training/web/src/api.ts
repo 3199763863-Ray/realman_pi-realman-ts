@@ -70,8 +70,8 @@ export interface ServeStatus {
   serve?: Record<string, any>; gpu?: Record<string, any>; bridge?: Record<string, any>; bt_mode?: Record<string, any> | null;
   record?: Record<string, any>; error?: string; at: string; job: JobRow | null;
 }
-export interface Settings { model: string; checkpoint: string; gpu: number; port: number; task: string | null }
-export interface ServeModel { name: string; checkpoints: number[]; prompts: Record<string, string> }
+export interface Settings { model: string; checkpoint: string; gpu: number; port: number; task: string | null; prompt?: string | null }
+export interface ServeModel { name: string; checkpoints: number[]; prompts: Record<string, string>; material_prompts?: Record<string, string> }
 export interface SettingsPayload { defaults: Settings; saved: Partial<Settings>; effective: Settings; models: ServeModel[] }
 export interface NormBlock { labels: string[]; mean: number[]; std: number[]; q01: number[]; q99: number[] }
 export interface ServeDatasetTask {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import json
 import threading
 import time
@@ -317,6 +318,11 @@ class RealManDriverNode(Node):
             handle_accepted_callback=self.motion_coordinator.accepted_callback,
             callback_group=self.motion_callback_group,
         )
+        self.mipo_carry = None
+        if self.arm_id == "r" and os.getenv("REALMAN_MIPO_PROFILE"):
+            from .mipo_carry import MipoCarryServer
+
+            self.mipo_carry = MipoCarryServer(self, os.environ["REALMAN_MIPO_PROFILE"])
         self.cartesian_velocity_action_server = ActionServer(
             self,
             CartesianVelocity,
@@ -378,7 +384,7 @@ class RealManDriverNode(Node):
             ),
         )
         self.connected_publisher = self.create_publisher(Bool, "connected", 10)
-        self._services = [
+        self._control_services = [
             self.create_service(Trigger, "connect", self._connect),
             self.create_service(Trigger, "disconnect", self._disconnect),
             self.create_service(Trigger, "stop", self._stop),
@@ -452,6 +458,9 @@ class RealManDriverNode(Node):
         self, _request: Trigger.Request, response: Trigger.Response
     ) -> Trigger.Response:
         pose_session = getattr(self, "pose_session", None)
+        mipo = getattr(self, "mipo_carry", None)
+        if mipo is not None:
+            mipo.stop_if_owned()
         pose_shutdown_status = pose_session.shutdown() if pose_session is not None else 0
         velocity_shutdown_status = self.velocity_session.shutdown()
         motion_shutdown_status = self.motion_coordinator.shutdown()
@@ -500,6 +509,13 @@ class RealManDriverNode(Node):
         return response
 
     def _stop(self, _request: Trigger.Request, response: Trigger.Response) -> Trigger.Response:
+        mipo = getattr(self, "mipo_carry", None)
+        if mipo is not None:
+            status = mipo.stop_if_owned()
+            if status is not None:
+                response.success = status == 0
+                response.message = f"MIPO stop status {status}"
+                return response
         pose_status = self.pose_session.fast_stop_if_owned()
         velocity_status = self.velocity_session.fast_stop_if_owned()
         code = (
@@ -1389,6 +1405,10 @@ class RealManDriverNode(Node):
             self.get_logger().info("RealMan state stream recovered")
 
     def destroy_node(self) -> bool:
+        mipo = getattr(self, "mipo_carry", None)
+        if mipo is not None:
+            mipo.stop_if_owned()
+            mipo.action.destroy()
         pose_status = self.pose_session.shutdown()
         if pose_status != 0:
             self.get_logger().error(
@@ -1449,6 +1469,8 @@ def main(args: Any = None) -> None:
             node.get_logger().info("RealMan driver shutdown requested")
     finally:
         try:
+            if node.mipo_carry is not None:
+                node.mipo_carry.stop_if_owned()
             node.pose_session.shutdown()
             node.velocity_session.shutdown()
             node.motion_coordinator.shutdown()

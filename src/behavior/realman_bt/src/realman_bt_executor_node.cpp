@@ -1,4 +1,5 @@
 #include "realman_bt/realman_bt_executor_node.hpp"
+#include "realman_bt/mipo_carry_node.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -175,6 +176,7 @@ RealmanBtExecutorNode::RealmanBtExecutorNode(const rclcpp::NodeOptions& options)
   factory_.registerNodeType<PikaMixedInputNode>("PikaMixedInput");
   factory_.registerNodeType<IdleInputNode>("IdleInput");
   factory_.registerNodeType<MoveJNode>("MoveJ");
+  factory_.registerNodeType<MipoCarryNode>("MipoCarry");
   factory_.registerNodeType<ThreeArmMoveJNode>("ThreeArmMoveJ");
   factory_.registerNodeType<RotateJointNode>("RotateJoint");
   factory_.registerNodeType<MoveJointToNode>("MoveJointTo");
