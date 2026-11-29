@@ -115,6 +115,25 @@ def test_settings_are_validated(world):
         job_params.validate_settings({"colour": "x"}, config)
 
 
+def test_prompt_override_is_saved_and_forwarded_to_serve(world):
+    _, config = world
+    clean = job_params.validate_settings({"model": MODEL, "task": "pick_only", "prompt": " pick up the plug "}, config)
+    assert clean["prompt"] == "pick up the plug"
+    from realman_training import catalog
+    catalog.save_settings(config, clean)
+    params = job_params.build("serve", {"action": "start"}, config, settings=catalog.load_settings(config))
+    assert params["prompt"] == "pick up the plug"
+    assert job_params.build("serve", {"action": "start", "prompt": "pick up the cable"}, config,
+                            settings=clean)["prompt"] == "pick up the cable"
+
+
+@pytest.mark.parametrize("prompt", ["", "   ", 123, "x" * 501])
+def test_prompt_override_validation(world, prompt):
+    _, config = world
+    with pytest.raises(BadRequest, match="prompt"):
+        job_params.validate_settings({"model": MODEL, "prompt": prompt}, config)
+
+
 def test_unknown_kind(world):
     _, config = world
     with pytest.raises(BadRequest, match="kind"):

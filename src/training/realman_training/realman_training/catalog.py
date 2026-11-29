@@ -19,11 +19,11 @@ from .datasets import discover
 from .jobs import Job, StepFailed, write_json
 from .lerobot_io import NotALeRobotDataset, is_dataset
 from .openpi import check_name, run_dir
-from .serving import model_prompts
+from .serving import model_material_prompts, model_prompts
 from .steps.train import parse_metrics
 from .summary_cache import SummaryCache
 
-SETTINGS_KEYS = ("model", "checkpoint", "gpu", "port", "task")
+SETTINGS_KEYS = ("model", "checkpoint", "gpu", "port", "task", "prompt")
 _ROW_KEYS = ("name", "kind", "episodes", "frames", "duration_sec", "fps", "first_file_time", "last_file_time",
              "disk_bytes", "tasks", "source", "removed_episodes", "prompts")
 
@@ -430,5 +430,6 @@ def serve_models(config: ConsoleConfig) -> list[dict]:
         steps = _checkpoints(folder)
         prompts = model_prompts(folder)
         if steps and prompts:
-            models.append({"name": f"{folder.parent.name}/{folder.name}", "checkpoints": steps, "prompts": prompts})
+            models.append({"name": f"{folder.parent.name}/{folder.name}", "checkpoints": steps, "prompts": prompts,
+                           "material_prompts": model_material_prompts(folder)})
     return models

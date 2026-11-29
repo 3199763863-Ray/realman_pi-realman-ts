@@ -43,6 +43,28 @@ class Model:
         return f"{self.config_name}/{self.exp}"
 
 
+def _model_contract(folder: Path) -> dict:
+    record = folder / "console_train.json"
+    if record.is_file():
+        view = Path(json.loads(record.read_text(encoding="utf-8")).get("view", ""))
+        contract = view / "contract.json"
+        if contract.is_file():
+            return json.loads(contract.read_text(encoding="utf-8"))
+    return {}
+
+
+def model_material_prompts(folder: Path) -> dict[str, str]:
+    """Material overrides plus the view's unambiguous default task prompt."""
+    contract = _model_contract(folder)
+    prompts = dict(contract.get("material_prompts") or {})
+    defaults = set((contract.get("prompts") or {}).values())
+    if len(defaults) == 1:
+        default = next(iter(defaults))
+        for material in contract.get("materials") or {}:
+            prompts.setdefault(material, default)
+    return {**{m: prompts[m] for m in contract.get("materials") or {} if m in prompts}, **prompts}
+
+
 def model_prompts(folder: Path) -> dict[str, str]:
     """Task -> prompt of a run: its model_card.json, else the contract.json of the view it was trained on."""
     card = folder / "model_card.json"
@@ -53,15 +75,7 @@ def model_prompts(folder: Path) -> dict[str, str]:
             return {str(t): str(v["prompt"]) for t, v in tasks.items()}
         if isinstance(data.get("prompts"), dict) and data["prompts"]:
             return {str(t): str(p) for t, p in data["prompts"].items()}
-    record = folder / "console_train.json"
-    if record.is_file():
-        view = Path(json.loads(record.read_text(encoding="utf-8")).get("view", ""))
-        contract = view / "contract.json"
-        if contract.is_file():
-            prompts = json.loads(contract.read_text(encoding="utf-8")).get("prompts") or {}
-            if prompts:
-                return {str(t): str(p) for t, p in prompts.items()}
-    return {}
+    return {str(t): str(p) for t, p in (_model_contract(folder).get("prompts") or {}).items()}
 
 
 def resolve_model(config: ConsoleConfig, model: str | None, checkpoint: str | int | None) -> Model:
@@ -172,6 +186,11 @@ def start(params: dict, log, runner: Runner | None = None, *, port_open=port_ope
     gpu = int(params["gpu"]) if params.get("gpu") is not None else sc.gpu
     port = int(params["port"]) if params.get("port") is not None else sc.port
     task, prompt = _pick_prompt(model, params.get("task"))
+    if params.get("prompt") is not None:
+        override = params["prompt"]
+        if not isinstance(override, str) or not override.strip() or len(override) > 500:
+            raise StepFailed("prompt must be non-empty text of at most 500 characters")
+        prompt = override.strip()
     robot = Robot(config.remote, sc, runner)
     container = serve_container(sc)
     log(f"model {model.name} @ {model.step}, GPU {gpu}, port {port}, task {task}: {prompt!r}")

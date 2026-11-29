@@ -262,6 +262,44 @@ test("serve: settings are saved with the token and start asks first", async ({ p
   await expect(page.locator("#confirm-dialog")).toHaveCount(0);
 });
 
+test("serve: material presets and custom prompts survive saving and reach the start job @mobile", async ({ page, request }) => {
+  await page.route("**/api/serve/settings", async (route) => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    for (const model of payload.models) model.material_prompts = {
+      adapter: "pick up the power adapter", plug: "pick up the plug", cable: "pick up the cable",
+      "mix-cable": "pick up the cable",
+    };
+    await route.fulfill({ response, json: payload });
+  });
+  await page.goto("/#/serve");
+  const preset = page.locator('#serve-form select[name="task"]');
+  const prompt = page.locator('#serve-form input[name="prompt"]');
+  await expect(preset.locator('option[value^="material:"]')).toHaveCount(3);
+  await preset.selectOption("material:plug");
+  await expect(prompt).toHaveValue("pick up the plug");
+  await page.locator("#token").fill(TOKEN);
+  await page.locator("#token").dispatchEvent("change");
+  await page.locator("#save-settings").click();
+  await expect(page.locator("#settings-message")).toContainText("已保存");
+  const saved = await (await request.get("/api/serve/settings")).json();
+  expect(saved.saved.prompt).toBe("pick up the plug");
+  await page.reload();
+  await expect(preset).toHaveValue("material:plug");
+  await expect(prompt).toHaveValue("pick up the plug");
+  await preset.selectOption("material:cable");
+  await expect(prompt).toHaveValue("pick up the cable");
+  await prompt.fill("pick up the plug on the left");
+  await expect(preset).toHaveValue("");
+  await page.locator("#serve-start").click();
+  await expect(page.locator("#confirm-dialog")).toContainText("pick up the plug on the left");
+  await page.locator("#confirm-start").click();
+  await expect(page.locator("#drawer-log")).toContainText("fake serve done");
+  const jobs = await (await request.get("/api/jobs?kind=serve")).json();
+  expect(jobs.jobs[0].params.prompt).toBe("pick up the plug on the left");
+  await noHorizontalScroll(page);
+});
+
 test("models: registry, card and deploy to the serve page", async ({ page }) => {
   await page.goto("/#/models");
   const row = page.locator(`#model-table tr[data-model="${MODEL}"]`);

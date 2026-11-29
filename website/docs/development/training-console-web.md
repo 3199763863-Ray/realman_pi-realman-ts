@@ -82,6 +82,12 @@ TRAINING_PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple
 ./rm65_server exec python -m realman_training train <config_name> <view> --exp <exp> --gpus <gpus> --attach
 ```
 
+### 启动时的物料与 prompt
+
+服务设置提供“物料 / 任务预设”和可编辑的“运行 prompt”。物料预设读取训练视图 `contract.json` 的 `material_prompts`，未覆盖的物料在默认任务 prompt 唯一时沿用该默认值；相同 prompt 合并为一项。旧模型仍可选择原任务。
+
+选择预设会填入训练 prompt，编辑后也可保存或直接启动。实际运行 prompt 随设置保存，并用于预热、`policy_bridge` 下发确认和链路检查。编辑或保存只影响下次启动，不更改当前服务。HTTP 设置及启动参数新增可选 `prompt` 字段，省略时保持原来的任务选择行为。
+
 ## 开发
 
 ```bash
