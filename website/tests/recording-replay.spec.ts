@@ -1,4 +1,75 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
+
+test("episode tags keep typed values, defaults and unsaved edits across sidebar refresh", async ({ page }) => {
+  let defaults = { success: true, arm: null as string | null, lighting_level: null as number | null };
+  let failNextEpisodeSave = false;
+  let episode: { tags: Record<string, unknown>; tag_sources: Record<string, string>; revision: number; complete: boolean } = { tags: { success: true, arm: null as string | null, date: "2026-10-22", lighting_level: null as number | null },
+    tag_sources: { success: "default", arm: "default", date: "derived", lighting_level: "default" }, revision: 0, complete: false };
+  const fulfill = (route: Route, body: object) => route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  await page.route("**/api/lerobot", (route) => fulfill(route, { sessions: [{ session_id: "episode-1", episode_index: 0,
+    frames: 10, fps: 10, task: "pick", ...episode }] }));
+  await page.route("**/api/lerobot/pending", (route) => fulfill(route, { sessions: [] }));
+  await page.route("**/api/lerobot/trash", (route) => fulfill(route, { sessions: [] }));
+  await page.route("**/api/recording/tag-defaults", async (route) => {
+    if (route.request().method() === "PUT") defaults = JSON.parse(route.request().postData() ?? "{}").tags;
+    await fulfill(route, { tags: defaults, meta_synced: true });
+  });
+  await page.route("**/api/recording/episode-1/tags", async (route) => {
+    if (route.request().method() === "PUT") {
+      if (failNextEpisodeSave) {
+        failNextEpisodeSave = false;
+        await route.fulfill({ status: 409, body: "revision conflict" });
+        return;
+      }
+      const body = JSON.parse(route.request().postData() ?? "{}");
+      expect(body.revision).toBe(episode.revision);
+      episode = { ...episode, tags: { ...episode.tags, ...body.set }, revision: episode.revision + 1,
+        tag_sources: { ...episode.tag_sources, ...Object.fromEntries(Object.keys(body.set).map((key) => [key, "manual"])) } };
+      for (const key of body.reset ?? []) {
+        episode.tags[key] = key === "success" ? true : null;
+        episode.tag_sources[key] = "default";
+      }
+    }
+    await fulfill(route, { ...episode, session_id: "episode-1", meta_synced: true });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "转换" }).click();
+  await page.locator("#tag-defaults-button").click();
+  await expect(page.locator("#tags-dialog")).toBeVisible();
+  await page.locator("#tags-fields .tag-row").first().locator("select").selectOption("false");
+  await page.locator("#tags-save").click();
+  await page.locator("#tags-close").click();
+  await page.locator("#tag-defaults-button").click();
+  await expect(page.locator("#tags-fields .tag-row").first().locator("select")).toHaveValue("false");
+  await page.locator("#tags-close").click();
+  await page.locator('.episode-item[data-session="episode-1"] [data-action="tags"]').click();
+  await page.locator("#tags-fields .tag-row").first().locator("select").selectOption("false");
+  await page.locator("#tags-add").click();
+  const custom = page.locator("#tags-fields .tag-row").last();
+  await custom.locator(".tag-key").fill("object_count");
+  await custom.locator(".tag-type").selectOption("int");
+  await custom.locator(".tag-value").fill("2");
+  await page.waitForTimeout(5200);
+  await expect(custom.locator(".tag-key")).toHaveValue("object_count");
+  await page.locator("#tags-save").click();
+  await expect(page.locator("#tags-message")).toContainText("已保存");
+  await page.locator("#tags-close").click();
+  await page.locator("#tag-filter-key").selectOption("success");
+  await page.locator("#tag-filter-value").fill("false");
+  await expect(page.locator('#replay-episodes .episode-item[data-session="episode-1"]')).toBeVisible();
+  await page.locator('.episode-item[data-session="episode-1"] [data-action="tags"]').click();
+  await expect(page.locator("#tags-fields .tag-row").first().locator("small")).toHaveText("人工");
+  await expect(page.locator("#tags-fields .tag-row").last().locator(".tag-type")).toHaveValue("int");
+  await page.locator("#tags-fields .tag-row").first().locator(".tag-reset-check").check();
+  await page.locator("#tags-save").click();
+  await expect(page.locator("#tags-fields .tag-row").first().locator("small")).toHaveText("默认");
+  await page.locator("#tags-fields .tag-row").first().locator("select").selectOption("false");
+  failNextEpisodeSave = true;
+  await page.locator("#tags-save").click();
+  await expect(page.locator("#tags-message.error")).toContainText("revision conflict");
+  await page.locator("#tags-save").click();
+  await expect(page.locator("#tags-message")).toContainText("已保存");
+});
 
 test("live workspace presents FK position and direct driver velocity in 2D and 3D", async ({ page }) => {
   test.setTimeout(30_000);
@@ -58,6 +129,12 @@ test("replay workspace synchronizes camera tiles and exposes added canonical fea
         ],
       }),
     }),
+  );
+  await page.route("**/api/lerobot/pending", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify({ sessions: [] }) }),
+  );
+  await page.route("**/api/lerobot/trash", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify({ sessions: [] }) }),
   );
   await page.route("**/api/lerobot/episode-1/summary", (route) =>
     route.fulfill({
@@ -131,48 +208,35 @@ test("replay workspace synchronizes camera tiles and exposes added canonical fea
 
   await page.goto("/");
   await expect(page.locator("html")).toHaveCSS("--blue", "#55a6ff");
-  await page.getByRole("button", { name: "回放" }).click();
+  await page.getByRole("button", { name: "转换" }).click();
   await expect(page.locator("#replay-search")).toBeVisible();
   await expect(page.locator('#replay-filter option[value="pick the object"]')).toHaveCount(1);
-  await expect(page.locator('.episode-item[data-session="episode-1"] .episode-action')).toHaveText("隐藏");
+  await expect(page.locator('.episode-item[data-session="episode-1"] [data-action="hide"]')).toHaveText("隐藏");
   await page.locator('.episode-item[data-session="episode-1"] .episode-main').click();
 
   await expect(page.locator("#replay-cameras .camera-card")).toHaveCount(2);
   await expect(page.locator('#replay-cameras .camera-card[data-camera="front"] video')).toHaveAttribute("src", /\/api\/lerobot\/episode-1\/video\/front$/);
-  await expect(page.locator('#replay-feature-select option[value="action.command.gripper"]')).toHaveCount(0);
+  await expect(page.locator('#replay-feature-select option[value="action.command.gripper"]')).toHaveCount(1);
   await expect(page.locator('#replay-feature-select option[value="observation.user_added_scalar"]')).toHaveCount(1);
-  await expect(page.locator('#replay-action-select option[value="action.command.gripper"]')).toHaveCount(1);
-  const dimensionSelect = page.locator("#replay-feature-component");
-  await expect(dimensionSelect.locator("option")).toHaveCount(18);
-  await dimensionSelect.selectOption("r.joint_6");
+  await page.locator("#replay-feature-select").selectOption("observation.joint_position");
   const rawFrame = page.locator("#replay-feature-raw");
-  await expect.poll(async () => JSON.parse((await rawFrame.textContent()) ?? "{}").component).toBe("r.joint_6");
-  await expect.poll(async () => JSON.parse((await rawFrame.textContent()) ?? "{}").state_component).toBe(17);
-  const chartPoints = (await page.locator("#replay-feature-chart .chart-state").getAttribute("points")) ?? "";
-  const firstY = Number(chartPoints.split(" ")[0]?.split(",")[1]);
-  const secondY = Number(chartPoints.split(" ")[1]?.split(",")[1]);
-  expect(firstY).toBeLessThan(secondY);
+  await expect.poll(async () => JSON.parse((await rawFrame.textContent()) ?? "{}").dimensions?.length).toBe(18);
+  await expect(page.locator("#replay-joint-filter input[data-dim]")).toHaveCount(18);
+  await expect.poll(async () => JSON.parse((await rawFrame.textContent()) ?? "{}").value?.[17]).toBe(17);
   await page.locator("#replay-feature-select").selectOption("quality.sync_error_ns");
-  await expect(page.locator("#replay-feature-component option")).toHaveText([
-    "image:front",
-    "/l/joint_states",
-  ]);
-  await expect.poll(async () => JSON.parse((await rawFrame.textContent()) ?? "{}").source_timestamps_ns)
-    .toEqual({ "image:front": "1000000001", "/l/joint_states": "999999999" });
+  await expect.poll(async () => JSON.parse((await rawFrame.textContent()) ?? "{}").dimensions)
+    .toEqual(["image:front", "/l/joint_states"]);
+  await expect.poll(async () => JSON.parse((await rawFrame.textContent()) ?? "{}").value).toEqual([1, -1]);
   await page.locator("#replay-feature-select").selectOption("quality.valid");
-  await expect(page.locator("#replay-feature-component option")).toHaveText(["valid"]);
-  await expect.poll(async () => JSON.parse((await rawFrame.textContent()) ?? "{}").state_value).toEqual([true]);
-  await expect(page.locator("#replay-feature-chart .chart-state")).toBeVisible();
-  await expect(page.locator(".layout.replay-layout #viewer")).toBeVisible();
-  await expect(page.locator(".layout.replay-layout #previews")).toBeHidden();
+  await expect.poll(async () => JSON.parse((await rawFrame.textContent()) ?? "{}").dimensions).toEqual(["valid"]);
+  await expect.poll(async () => JSON.parse((await rawFrame.textContent()) ?? "{}").value).toEqual([true]);
+  await expect(page.locator("#replay-feature-chart canvas").first()).toBeVisible();
   const pageWidth = await page.evaluate(() => ({
     document: document.documentElement.scrollWidth,
     viewport: window.innerWidth,
   }));
   expect(pageWidth.document).toBeLessThanOrEqual(pageWidth.viewport + 1);
 
-  await page.getByRole("button", { name: "退出回放" }).click();
   await page.getByRole("button", { name: "录制" }).click();
-  await expect(page.locator(".layout")).not.toHaveClass(/replay-layout/);
-  await expect(page.locator("#previews")).toBeVisible();
+  await expect(page.locator("#tab-record")).toBeVisible();
 });

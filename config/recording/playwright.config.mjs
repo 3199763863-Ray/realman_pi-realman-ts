@@ -16,7 +16,8 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:4175/",
     ...devices["Desktop Chrome"],
-    launchOptions: { args: ["--no-sandbox"] },
+    launchOptions: { args: ["--no-sandbox"],
+      ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {}) },
   },
   // Cover the normal desktop workspace and the narrow breakpoint where the
   // three-column episode/viewer/inspector layout collapses to a vertical flow.

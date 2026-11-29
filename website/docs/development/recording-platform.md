@@ -176,6 +176,31 @@ node_modules/.bin/playwright test --config ../config/recording/playwright.config
 
 ## LeRobot 对齐策略（以图像为基准）
 
+## Episode 标签
+
+回放页在已转换与待转换 Session 上均有“标签”入口，支持单条编辑、恢复默认、
+自定义 typed Key-Value 和列表精确筛选。默认标签面板将配置持久化在运行时
+`recording_root/episode_tag_defaults.json`，每条 Session 的默认快照和人工覆盖
+保存在 finalized Manifest 的 `episode_tags`。全局默认更新不修改旧 Session；
+历史非人工字段的批量补齐必须先预览并确认。`success` 默认 `true` 且只允许
+布尔值，并与 `annotations.success` 同步；`arm` 为 left/right/both/null，
+`lighting_level` 为 1/2/3/null；日期从录制开始 Unix 纳秒按 Asia/Shanghai
+换算，不能从导出或标注时间推断。原有 Task 与 Subtask 不受此标签覆盖。
+
+`recording_root/episode_meta.json` 聚合 finalized Session 的状态、相对数据集路径、
+receipt Episode 编号、有效 `tags` 和 `tag_sources`。训练端读取单个文件后，
+过滤 `decision=ADOPTED`、`export_state=SUCCEEDED` 且 `dataset_path` 非空的记录；
+用 `recording_root / dataset_path` 定位数据集，再用 `episode_index` 取 Episode。
+索引是 Manifest/receipt 的重建产物，不应直接编辑。Web 的
+`GET /api/recording/episode-meta` 返回当前索引；
+`POST /api/recording/episode-meta/rebuild` 重建并报告损坏/越界记录。旧数据仅
+建索引不会改写 Manifest；需要显式迁移时在备份与测试副本验证后发送
+`{"initialize_missing":true,"confirm":true}`。标签、默认值与历史补齐写 API
+详见 `src/recording/README.md`。本功能不触碰录制 Service、机器人运动、原始
+MCAP/JPEG 或 SDK 管理的 LeRobot Parquet/MP4。
+
+## LeRobot 对齐策略（以图像为基准）
+
 不同数据流频率不同，导出以图像曝光/到达时间戳为主轴，逐帧反推其余流。MCAP 的记录时间是 ROS 2 callback receipt wall time；session manifest 保存同一时刻的 wall/monotonic 锚点，导出器在需要媒体单调时间轴时从该映射换算：
 
 | 数据种类 | 典型频率 | 对齐策略 |
