@@ -1,3 +1,5 @@
+import { startCameraPreviews } from "./camera_preview";
+import "./camera_preview.css";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import URDFLoader from "urdf-loader";
@@ -167,6 +169,9 @@ app.innerHTML = `
           </div>
         </div>
       </section>
+      <div class="camera-preview-row" aria-label="实时相机画面">
+        ${[["global", "全局相机"], ["right_wrist", "右腕相机"]].map(([key, label]) => `<section class="panel camera-preview" data-camera="${key}"><div class="panel-heading compact"><div><span class="eyebrow">LIVE CAMERA · 5 FPS</span><h2>${label}</h2></div><span class="mini-state" data-camera-status>等待画面</span></div><div class="camera-preview-stage"><img alt="${label}实时画面" hidden/><span data-camera-placeholder>等待相机画面…</span></div></section>`).join("")}
+      </div>
       <div class="status-row">
         <section id="coordinate-panel" class="panel panel-section"><div class="panel-heading compact"><div><span class="eyebrow">COORDINATES</span><h2>当前坐标</h2></div><div class="coordinate-actions"><button id="copy-current-joints" class="button ghost" type="button" disabled>复制当前角度</button><span id="coordinate-state" class="mini-state">WAIT</span></div></div><div id="coordinate-summary" class="coordinate-summary"></div><div id="joint-copy-status" class="joint-copy-status" aria-live="polite">等待有效 joint_states</div></section>
         <section id="action-monitor-panel" class="panel panel-section"><div class="panel-heading compact"><div><span class="eyebrow">ACTION MONITOR</span><h2>运行反馈</h2></div><span id="action-state" class="mini-state">IDLE</span></div><div class="progress-track"><div id="progress" class="progress-bar"></div></div><div id="feedback" class="feedback">尚未发送 Action</div><pre id="result" class="result" aria-live="polite">等待结果…</pre></section>
@@ -2819,3 +2824,5 @@ dockerRestartButton.addEventListener("click", async () => {
 });
 window.setInterval(pollDockerRestart, 1000);
 pollDockerRestart();
+
+startCameraPreviews();

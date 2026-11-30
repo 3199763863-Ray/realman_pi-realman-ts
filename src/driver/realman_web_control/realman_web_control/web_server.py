@@ -181,7 +181,9 @@ class WebControlServer:
         param_store: Any = None,
         param_store_error: str = "",
         param_reader: Callable[[dict[str, list[str]]], dict[str, Any]] | None = None,
+        camera_previews: Any = None,
     ) -> None:
+        self.camera_previews = camera_previews
         self.config = config
         self.manifest = manifest
         self.static_root = Path(static_root).resolve()
@@ -267,6 +269,7 @@ class WebControlServer:
         if not (self.static_root / "index.html").is_file():
             raise RuntimeError(f"Web UI is not built under {self.static_root}")
         app = web.Application(client_max_size=self.config.max_message_bytes)
+        app.router.add_get("/api/cameras/{camera}.jpg", self._camera_image)
         app.router.add_get("/healthz", self._health)
         app.router.add_get("/api/layout", self._layout)
         app.router.add_get("/api/bt/runtime", self._bt_runtime)
@@ -317,6 +320,21 @@ class WebControlServer:
         if self._runner is not None:
             await self._runner.cleanup()
             self._runner = None
+
+    async def _camera_image(self, request: Any) -> Any:
+        from aiohttp import web
+
+        camera = request.match_info["camera"]
+        if camera not in ("global", "right_wrist"):
+            raise web.HTTPNotFound()
+        result = None if self.camera_previews is None else await asyncio.to_thread(
+            self.camera_previews.snapshot, camera)
+        if result is None:
+            return web.json_response({"error": "camera unavailable or stale"}, status=503,
+                                     headers={"Cache-Control": "no-store"})
+        jpeg, age = result
+        return web.Response(body=jpeg, content_type="image/jpeg", headers={
+            "Cache-Control": "no-store", "X-Frame-Age-Ms": str(round(age * 1000))})
 
     async def _health(self, _request: Any) -> Any:
         from aiohttp import web

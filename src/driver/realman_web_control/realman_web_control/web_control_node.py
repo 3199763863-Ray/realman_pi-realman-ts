@@ -59,6 +59,7 @@ from .protocol import ProtocolError, reject_if_read_only
 from .quality_marks import MARK_KINDS, recording_view, view_changed
 from .tf_pose import transform_stamped_pose
 from .web_server import WebControlServer, load_server_config
+from .camera_preview import CameraPreviews
 
 
 ARMS = ("l", "m", "r")
@@ -435,6 +436,7 @@ class WebControlNode(Node):
                     ListParameters.Request,
                     web_config.param_readback_timeout_sec,
                 ).read
+        self._camera_previews = CameraPreviews(self)
         self._server = WebControlServer(
             config=web_config,
             manifest=self._manifest,
@@ -448,6 +450,7 @@ class WebControlNode(Node):
             param_store=param_store,
             param_store_error=param_store_error,
             param_reader=param_reader,
+            camera_previews=self._camera_previews,
         )
         self._server.start()
         self._mode_discovery_timer = self.create_timer(

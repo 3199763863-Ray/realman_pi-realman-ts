@@ -263,6 +263,7 @@ services:
   # packaged URDF/static UI on http://<industrial-host>:8765/.
   realman_web_control:
     <<: *realman-common
+    image: realman-web-control:camera-preview-20261130
     volumes:
       # Joint records are operator-created config/web-control YAML files and the
       # parameter page writes config/ros; the rest of the root config tree
